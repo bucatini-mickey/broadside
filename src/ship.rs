@@ -19,6 +19,9 @@ use tachyon::life::mind::{Goal, Routine, Task};
 use tachyon::prelude::*;
 use tachyon::sea::Sea;
 
+/// How often (seconds) she counts what her men have lost for good.
+const STOCK_EVERY: f32 = 4.0;
+
 #[inline]
 pub fn wrap(a: f32) -> f32 {
     (a + PI).rem_euclid(TAU) - PI
@@ -85,6 +88,8 @@ pub struct Ship {
     pub rng: Rng,
     /// Seconds until the boarding bill next looks at the deck (`melee::turn_out`).
     pub turnout_cool: f32,
+    /// Seconds until the ship next counts what her men have lost for good (`take_stock`).
+    pub stock_cool: f32,
     rudder: f32,
     last_quarters: bool,
     last_watch: i32,
@@ -136,6 +141,7 @@ impl Ship {
             notes: Vec::new(),
             rng,
             turnout_cool: 0.0,
+            stock_cool: 0.0,
             rudder: 0.0,
             last_quarters: false,
             last_watch: -1,
@@ -403,6 +409,29 @@ impl Ship {
         }
     }
 
+    /// A man who has lost a hand, a foot or an eye has lost it for good: his
+    /// skills are re-weighed once, and the log says so (BOD-12).
+    pub fn take_stock(&mut self) {
+        let sp = match self.craft.scene.life.find_species("human") {
+            Some(s) => s as usize,
+            None => return,
+        };
+        let plan = self.craft.scene.life.species[sp].plan.clone();
+        for i in 0..self.people.len() {
+            let Some(c) = self.people[i].thing.and_then(|id| self.craft.scene.life.get(id)) else { continue };
+            let now = crew::losses_of(&c.body, &plan);
+            if !now.any() || now == self.people[i].lost {
+                continue;
+            }
+            let was = self.people[i].lost;
+            self.people[i].lose(now);
+            let p = &self.people[i];
+            let what = if p.lost.hands > was.hands { "a hand" } else if p.lost.feet > was.feet { "a foot" } else if p.lost.eyes > was.eyes { "an eye" } else { continue };
+            let text = format!("{} has lost {what} for good.", p.name());
+            self.note(text, false);
+        }
+    }
+
     fn physique(&self, p: &Person) -> (f32, f32) {
         match p.thing.and_then(|id| self.craft.scene.life.get(id)) {
             Some(c) => (0.45 * c.caps.grasp + 0.35 * c.caps.grasp.min(c.caps.moving) + 0.2 * c.caps.moving, c.needs.fatigue),
@@ -435,6 +464,11 @@ impl Ship {
             self.last_watch = watch;
         }
 
+        self.stock_cool -= dt;
+        if self.stock_cool <= 0.0 {
+            self.stock_cool = STOCK_EVERY;
+            self.take_stock();
+        }
         self.steer(dt);
         self.make_sail(dt, wind);
         if self.orders.quarters {
@@ -517,7 +551,7 @@ impl Ship {
                     if let Some(m) = mark {
                         let (train, range) = self.bearing_to(g, &place, m);
                         let off = (train - self.guns[g].train).abs() > 0.05 || (range - self.guns[g].judged).abs() > 0.15 * range;
-                        if train.abs() <= drill::MAX_TRAIN && off {
+                        if self.layout.guns[g].arc.contains(train) && off {
                             self.guns[g].step = READY - 1;
                             self.guns[g].done = 0.0;
                         }
@@ -592,6 +626,7 @@ impl Ship {
     /// elevates for it.
     fn lay(&mut self, g: usize, place: &tachyon::ballistics::Placement, mark: Option<Mark>, who: usize) {
         let slot = self.layout.guns[g].clone();
+        let arc = slot.arc;
         let b = hull::battery(&self.class, &slot);
         let Some(m) = mark else {
             self.guns[g].train = 0.0;
@@ -606,8 +641,8 @@ impl Ship {
             self.guns[g].judged = range;
             return;
         }
-        if train.abs() > drill::MAX_TRAIN || range > 2500.0 {
-            self.guns[g].train = train.clamp(-drill::MAX_TRAIN, drill::MAX_TRAIN);
+        if !arc.contains(train) || range > 2500.0 {
+            self.guns[g].train = arc.clamp(train);
             self.guns[g].elevation = 0.01;
             self.guns[g].judged = range;
             return;
@@ -624,7 +659,7 @@ impl Ship {
             let along = (m.vx - self.craft.vx) * fwd.0 + (m.vy - self.craft.vy) * fwd.1;
             (along * tof / judged.max(1.0)).atan()
         };
-        self.guns[g].train = (train + lead).clamp(-drill::MAX_TRAIN, drill::MAX_TRAIN);
+        self.guns[g].train = arc.clamp(train + lead);
         self.guns[g].elevation = e.clamp(drill::MIN_ELEV, drill::MAX_ELEV);
         self.guns[g].judged = range;
     }
@@ -653,7 +688,7 @@ impl Ship {
                 let Some(m) = mark else { continue };
                 let (train, range) = self.bearing_to(g, &place, m);
                 // He fires as she comes level on the roll, his mark in the arc.
-                if train.abs() <= drill::MAX_TRAIN && range < 1800.0 && self.craft.roll.abs() < 0.035 {
+                if self.layout.guns[g].arc.contains(train) && range < 1800.0 && self.craft.roll.abs() < 0.035 {
                     self.ripple.push((g, self.rng.f32() * 0.5));
                 }
             }

@@ -17,9 +17,9 @@ Scenarios: action (brig v brig), frigates, odds (sloop v brig + cutter), line (7
 ```
 src/data.rs    ship classes from data/ships/*.yaml (flat YAML subset, no library)
 src/hull.rs    a class -> her grid: hull narrowing to the keel, planked levels (hold, orlop, gundecks, weather deck),
-               gunports, hatches with ladders, masts, wheel, capstan, bowsprit, lanterns, stores; stations; sails and rudder
-src/crew.rs    her company: generated names (tachyon::lang), backgrounds, 15 skills, quarter-bill roles; men aboard as creatures
-src/drill.rs   the nine-step gun drill (legacy rules: time from skill, fatigue, physique, ball and gun weight, hands)
+               gunports, hatches with ladders, masts, wheel, capstan, bowsprit, lanterns, stores; rooms (cabin, wardroom, cockpit, galley, sick berth); stations; sails and rudder
+src/crew.rs    her company: generated names (tachyon::lang), backgrounds, 15 skills, quarter-bill roles; men aboard as creatures; messes, friends, grudges (Ties); what a man has lost for good (Losses)
+src/drill.rs   the nine-step gun drill (legacy rules: time from skill, fatigue, physique, ball and gun weight, hands); training arcs, wider for bow and stern chasers
 src/melee.rs   hand-to-hand: cutlass, pike, pistol; skill, fatigue, will to fight; real wounds; the fallen stay (docs/MECHANICS.md)
 src/ship.rs    orders (course, sail, quarters, fire, mark); quartermaster steers; topmen set sail; drill; laying; firing
 src/ai.rs      captains from their own person: skill, wit, dash, caution; missions; same orders as the player; board / repel / strike

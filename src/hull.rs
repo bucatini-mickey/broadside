@@ -30,6 +30,26 @@ pub struct GunSlot {
     /// Fought on the open deck (seen) or a covered gundeck (below).
     pub weather: bool,
     pub deck: String,
+    /// How far she can be trained either way (wider for bow and stern chasers).
+    pub arc: crate::drill::Arc,
+}
+
+/// A room below her decks: a box of her grid, named for what it is for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Room {
+    pub name: &'static str,
+    /// The level she is on, and the box she fills (inclusive).
+    pub z: i32,
+    pub x0: i32,
+    pub x1: i32,
+    pub y0: i32,
+    pub y1: i32,
+}
+
+impl Room {
+    pub fn holds(&self, p: Pos) -> bool {
+        p.z == self.z && (self.x0..=self.x1).contains(&p.x) && (self.y0..=self.y1).contains(&p.y)
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -49,6 +69,8 @@ pub struct Layout {
     pub waist: Vec<Pos>,
     /// Where the watch below sleeps.
     pub berths: Vec<Pos>,
+    /// The captain's cabin, wardroom, cockpit, galley and sick berth (`rooms`).
+    pub rooms: Vec<Room>,
     pub hatches: Vec<(i32, i32)>,
     pub length: i32,
     pub beam: i32,
@@ -59,6 +81,15 @@ pub struct Layout {
 }
 
 impl Layout {
+    /// The room a place is in, if it is in one.
+    pub fn room_at(&self, p: Pos) -> Option<&Room> {
+        self.rooms.iter().find(|r| r.holds(p))
+    }
+
+    pub fn room(&self, name: &str) -> Option<&Room> {
+        self.rooms.iter().find(|r| r.name == name)
+    }
+
     pub fn level_name(&self, z: i32) -> &str {
         self.level_names.get(z as usize).map(|s| s.as_str()).unwrap_or("aloft")
     }
@@ -116,6 +147,26 @@ fn half_beam(hb: f32, s: f32, k: f32, depth: f32) -> f32 {
     // The section rounds in toward the keel.
     let sect = (1.0 - (k / depth.max(1.0)).powf(2.2) * 0.75).max(0.2);
     hb * bow * stern * sect
+}
+
+/// The rooms below her decks, as the primer has them (`docs/legacy/10` s1, s3;
+/// `24`, captain mode): the captain's cabin right aft on the highest covered
+/// deck with the wardroom before it (where there is a gundeck), the galley
+/// forward on that deck, and, on the orlop, the cockpit aft (the surgeon's
+/// place, where the wounded are brought) and the sick berth forward of it.
+/// A boat of under 25 m has no rooms: her people live where they work.
+fn rooms(class: &ShipClass, l: &Layout, hold: i32, at: &dyn Fn(f32) -> i32) -> Vec<Room> {
+    if class.length_m < 25.0 {
+        return Vec::new();
+    }
+    let (top, orlop) = (l.deck_z - 1, l.keel_z + hold);
+    let (x0, x1) = (l.cx - l.beam / 2, l.cx + l.beam / 2);
+    let span = |name: &'static str, z: i32, s0: f32, s1: f32| Room { name, z, x0, x1, y0: at(s0), y1: if s1 >= 1.0 { l.stern_y } else { at(s1) - 1 } };
+    let mut v = vec![span("galley", top, 0.12, 0.24), span("captain's cabin", top, 0.90, 1.0), span("sick berth", orlop, 0.26, 0.40), span("cockpit", orlop, 0.64, 0.80)];
+    if !class.gundecks().is_empty() {
+        v.push(span("wardroom", top, 0.80, 0.90));
+    }
+    v
 }
 
 pub struct Built {
@@ -200,6 +251,8 @@ pub fn build(class: &ShipClass, x: f32, y: f32, heading: f32, seed: u64) -> Buil
 
     let mut layout = Layout { deck_z, keel_z: keel, level_names, length: len, beam, bow_y, stern_y, cx, hatches: hatches.clone(), ..Default::default() };
 
+    layout.rooms = rooms(class, &layout, hold, &at);
+
     // Masts.
     let mast_at: Vec<f32> = match class.rig() {
         Rig::Cutter => vec![0.38],
@@ -273,7 +326,8 @@ pub fn build(class: &ShipClass, x: f32, y: f32, heading: f32, seed: u64) -> Buil
                         crew.push(c);
                     }
                 }
-                layout.guns.push(GunSlot { pos, side, battery: bi, port, crew, weather: b.weather_deck(), deck: b.deck.clone() });
+                let frac = (gy - bow_y) as f32 / (len - 1).max(1) as f32;
+                layout.guns.push(GunSlot { pos, side, battery: bi, port, crew, weather: b.weather_deck(), deck: b.deck.clone(), arc: crate::drill::Arc::at(frac) });
             }
         }
     }

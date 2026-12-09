@@ -360,6 +360,9 @@ pub fn look_at(g: &Game, p: Pos) -> Vec<(String, Rgb)> {
             out.extend(scene.life.describe(&scene.things, id));
         }
     }
+    if let Some(r) = you.layout.room_at(p) {
+        out.push((format!("in the {}", r.name), Rgb(170, 170, 180)));
+    }
     if let Some(gi) = you.layout.guns.iter().position(|s| s.pos == p) {
         let gs = &you.guns[gi];
         out.push((format!("gun {} ({}): {}", gi + 1, you.layout.guns[gi].deck, gs.status()), Rgb(236, 222, 180)));

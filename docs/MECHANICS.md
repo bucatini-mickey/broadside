@@ -1,6 +1,6 @@
 # Broadside mechanics ledger
 
-Updated for bs-006 (defenders turning out and the boarding AI, BRD-07; before it bs-005, hand-to-hand, BRD-06). One row per mechanic found in the legacy design docs (`docs/legacy/*.md`), checked against the Rust port in `src/` as of commit 91d9553 (2026-10-31, branch `queue/broadside`, from main).
+Updated for bs-002 (second batch: bow and stern chasers GUN-27, the rooms SHP-10, messes and friends PSY-09, lasting losses BOD-12, the fallen BOD-06; before it bs-006, defenders turning out and the boarding AI, BRD-07). One row per mechanic found in the legacy design docs (`docs/legacy/*.md`), checked against the Rust port in `src/` as of commit 91d9553 (2026-10-31, branch `queue/broadside`, from main).
 
 Completeness over polish. Rows are grouped by area; ids are stable handles for `depends on`.
 
@@ -19,12 +19,12 @@ Counts are by status; the full list is below.
 | Area | ported | partial | missing |
 |---|---|---|---|
 | Environment and sea | 7 | 5 | 12 |
-| Ship, hull and sailing | 15 | 6 | 20 |
+| Ship, hull and sailing | 16 | 6 | 19 |
 | Crew data and generation | 10 | 7 | 3 |
 | Life aboard | 1 | 7 | 9 |
-| Body and surgeon | 4 | 2 | 7 |
-| Psyche, discipline, morale | 0 | 1 | 14 |
-| Gunnery | 14 | 7 | 9 |
+| Body and surgeon | 6 | 2 | 5 |
+| Psyche, discipline, morale | 0 | 2 | 13 |
+| Gunnery | 15 | 7 | 8 |
 | Damage, fire, structures, items | 3 | 6 | 17 |
 | Boarding and contact | 9 | 0 | 1 |
 | Captains, AI, signals, fleet | 4 | 6 | 25 |
@@ -33,7 +33,7 @@ Counts are by status; the full list is below.
 | Tutorial, scenarios, sandbox | 1 | 3 | 12 |
 | World, campaign, economy | 0 | 2 | 25 |
 | Architecture and engine | 10 | 2 | 2 |
-| **Total (341 rows)** | **98** | **69** | **174** |
+| **Total (341 rows)** | **102** | **70** | **169** |
 
 Headline: the single-ship action (hull with real decks, crew as creatures, drill, laying, shot, holes, AI captains, grounding, glass) is ported. Everything above one ship's deck (signals, squadron command, campaign, world, economy), everything about the people's inner life (psyche, discipline, mutiny), the surgeon, boarding, fire, anchoring and the tutorial are missing. The sea itself (waves, tide, currents) is better in Tachyon than it ever was in the legacy game.
 
@@ -81,7 +81,7 @@ Headline: the single-ship action (hull with real decks, crew as creatures, drill
 | SHP-07 | Gunports as openings; lower ports shut at sea, opened for action | 09 s1, 10 s1 | ported | game | SHP-05 | `Ship::assign` toggles port tiles |
 | SHP-08 | Lower ports taking water when heeled in a blow | 09 s1 | partial | engine | ENV-10 | engine floods over a low rail/port; no deliberate "shut the lee ports" order |
 | SHP-09 | Fittings: wheel, capstan, bowsprit, lanterns, hammocks, masts | 07, 13 | ported | game | SHP-04 | `hull::Kinds` |
-| SHP-10 | Captain's cabin, wardroom, cockpit, galley, sick berth as rooms | 24 s"Captain mode", 10 s1 | missing | game | SHP-05 | only a `captain` post and berths are laid out |
+| SHP-10 | Captain's cabin, wardroom, cockpit, galley, sick berth as rooms | 24 s"Captain mode", 10 s1 | ported | game | SHP-05 | `hull::Room`, `Layout::rooms`, `room_at`: boxes of her grid on the covered decks of ships of 25 m and over (captain's cabin right aft and the wardroom before it on the top covered deck, galley forward on it, cockpit aft and sick berth forward on the orlop; a boat has none). The look cursor says "in the ...". Rooms are named places only: nobody cooks, treats the wounded or dines in them yet (LIF-12, BOD-08). Test `tests/rooms.rs` |
 | SHP-11 | Stores in the hold, powder in the magazine as items | 13 s"Items" | partial | game | SHP-05 | casks spawn in `hull.rs`; gun-side `powder`/`shot` are plain counters on `Ship`, not drawn from the casks |
 | SHP-12 | Derived characteristics: displacement, metacentric height, canvas | 10 s6 | ported | game | SHP-01 | `ShipClass::displacement/gm/canvas` |
 | SHP-13 | Stores capacity, crew required, roll period derived from design | 10 s6 | partial | game | SHP-12 | roll period is emergent from engine; stores not derived |
@@ -170,13 +170,13 @@ Headline: the single-ship action (hull with real decks, crew as creatures, drill
 | BOD-03 | Shot and splinter wounds into bodies | 15, ST s1 | ported | game | BOD-01 | `game::wound`, `splinters` |
 | BOD-04 | Fracture, splint, artery cut, tendon cut, tourniquet, infection per limb | 18 s3 | partial | engine | BOD-01 | wound kinds exist in engine; tourniquet/splint/infection as treatment states are not wired (CLAUDE: "engine work in `life/body`") |
 | BOD-05 | Death on collapse (~33%) and heart stop (~45%) | 11 | ported | engine | BOD-01 | |
-| BOD-06 | Bodies stay where they fell | 13 | missing | game | BOD-01 | check whether creatures remain as corpses in `Scene`; no handling code in `src/` |
+| BOD-06 | Bodies stay where they fell | 13 | ported | game | BOD-01 | checked and tested: the engine moves neither the dead nor the senseless; `melee.rs` and the cutters leave the fallen alone (see BRD-06). Tests `tests/melee.rs` and `tests/people.rs` (a man killed by shot lies where he died, counted among the dead). Not yet: the dead thrown over the side, carried below (BOD-08) |
 | BOD-07 | Heart rate and pulse reported | 11 | partial | game | BOD-01 | `crew::pulse_bpm`, `Ship::pulse` (work, pain, blood lost); not shown in the roster or inspect panels yet |
 | BOD-08 | Surgeon, cockpit, wounded carried below, queue | 18 s3 plan, ST s6.2 | missing | game | SHP-10, CRW-09, BOD-04 | |
 | BOD-09 | Operations as timed work that can fail: tourniquet, binding, extraction, amputation | 18 s3 | missing | both | BOD-08, CRW-10 | |
 | BOD-10 | Infection and fever over days; invalided home | 18 s3 | missing | engine | BOD-04 | |
 | BOD-11 | Pain remedies (laudanum, rum) | 18 s3 | missing | game | BOD-08 | |
-| BOD-12 | Permanent consequences, re-weighting skills after loss of a limb | 18 s3 | missing | game | BOD-01, CRW-04 | |
+| BOD-12 | Permanent consequences, re-weighting skills after loss of a limb | 18 s3 | ported | game | BOD-01, CRW-04 | `crew::Losses` (hands, feet, eyes; a severed forearm or shin takes the hand or foot, `crew::losses_of`), `Person::lost`, `Person::lose` and `Ship::take_stock` (every 4 s, logged): skills are re-weighed once, for good, by trade (`Losses::keeps`: one hand halves a topman's work, two nearly end it; an eye costs the marksman and lookout; command is not in the hands). The live capacity effects (grasp, moving) were already read by the drill and melee. Not yet: invalided home (BOD-10), a prosthesis, regained use by practice. Test `tests/people.rs` |
 | BOD-13 | Scarring and recovery curves | 18 s3 | missing | engine | BOD-01 | `Body::step(heal)` exists; no long-term curves |
 
 ## 6. Psyche, discipline, morale
@@ -191,7 +191,7 @@ Headline: the single-ship action (hull with real decks, crew as creatures, drill
 | PSY-06 | Ship morale aggregate and mutiny risk | 11 s"Ship morale" | missing | game | PSY-01 | |
 | PSY-07 | Mutiny led by ringleaders, not a ship-wide number | 18 s4 plan | missing | game | PSY-06, CRW-11 | |
 | PSY-08 | Desertion in port, sullen refusals | 11 s"What uses this" | missing | game | PSY-06, WLD-04 | |
-| PSY-09 | Relationships: messmates, particular friends, hated officers | 18 s4 plan | missing | game | CRW-01 | |
+| PSY-09 | Relationships: messmates, particular friends, hated officers | 18 s4 plan | partial | game | CRW-01 | `crew::Ties` on every man (`crew::bind`, at the end of `company`, from its own random stream): a mess (captain alone, officers together, people in messes of 8 within a watch), a mutual particular friend from his own mess (more sociable men choose first, like with like by age and honesty), and, for hot-tempered, undisciplined or pressed men, a hated officer. `crew::weight(people, a, b)` says how much what befalls b weighs on a (friend 1.0, messmate 0.5, shipmate 0.1, hated officer -0.5). Data only: nothing yet reads it (needs PSY-01, PSY-04, PSY-05); ties are indices into the roll of his own ship. Test `tests/people.rs` |
 | PSY-10 | Memory of events carried (famous action, flogged once) | 18 s4 plan | missing | game | PSY-04, CRW-14 | |
 | PSY-11 | Expression: sullen work, cheering, flinching | 18 s4 plan | missing | game | PSY-01 | |
 | DIS-01 | Flogging as an event with fear and anger edges | 02 s3, 18 s4 | missing | game | PSY-04 | |
@@ -229,7 +229,7 @@ Headline: the single-ship action (hull with real decks, crew as creatures, drill
 | GUN-24 | Raking: shot down the length of a ship | 10 s4, 02 s2 | partial | game | DMG-01 | emerges from hit cells on a real deck grid; no sectional hull accounting or doctrine |
 | GUN-25 | Weather gage: smoke blinding the leeward ship, heel pointing guns | 10 s5 | partial | game | ENV-10, SGT-07 | smoke murks are in; no heel doctrine |
 | GUN-26 | Dismounted guns | ST s1 | ported | game | DMG-01 | `game::hits` marks `GunState.disabled` |
-| GUN-27 | Bow and stern chasers, guns firing ahead | 10 s5 | missing | game | GUN-13 | no fore/aft arcs beyond ±12 deg |
+| GUN-27 | Bow and stern chasers, guns firing ahead | 10 s5 | ported | game | GUN-13 | `drill::Arc` per gun (`GunSlot.arc`, set in `hull::build` from her place along her length): guns in the forward or after 22% of her may train 60 deg off the beam toward her head or her wake (`CHASE_TRAIN`), the rest keep 12 deg. `Ship::lay`, the ready check and `fire` use it. Dead ahead (and astern) stays shut. Test `tests/chasers.rs`. Not yet: a bow port that is never fouled by her own stem, chasers shown differently in the ORDERS panel |
 | GUN-28 | Hold fire, fire on the roll, choice of ammunition per gun | 17 s6, ST s8 | missing | game | GUN-22 | |
 | GUN-29 | Gun smoke puffs with muzzle momentum drifting downwind | 07 | ported | engine | | `Game.smoke` murks plus engine gas/projectile |
 | GUN-30 | Crews working one gun by hand (player does every step) | 15 s"Working the gun" | missing | game | GUN-02, UI-07 | legacy `sim/actions.py` |
@@ -485,5 +485,5 @@ These belong to Tachyon or are decisions already taken; listed for completeness.
 - **Check first**: rows marked "verify" or with a hedge (CRW-16, BOD-06, UI-02, UI-30) were judged from code skim, not a run. Confirm before relying on them.
 - **Biggest unported cluster**: signals, squadron command, tutorials (SIG-*, FLT-*, TUT-*), because they hang off knowledge records (SGT-02) that do not exist yet. SGT-02 is the keystone; AI, chart and signals all read true positions today.
 - **Engine already ahead of the legacy**: sea state, tide, currents, whirlpools, ship motion, below-deck levels with ladders, flooding. Do not re-implement these in Broadside; ENV-09/10/12/14 are done.
-- **Engine-side work to hand to Tachyon** (noted only): ENV-02/05/06/08/20 (wind field, wind shadow, weather in `Game`), PSY-03 (feelings), BOD-04/10/13 (limb treatment, infection, recovery), DMG-07/09 (material connections, part graphs), STR-01/02/05/06 (half-metre voxel walls and collapse), FIR-01/03 hooks, SGT-15 (map memory), LIF-02 (bells), WLD-02/03, ECO-06, ARC-08 (save/load), ARC-11/FLT-06 (LOD).
+- **Engine-side work to hand to Tachyon** (noted only): ENV-02/05/06/08/20 (wind field, wind shadow, weather in `Game`), PSY-03 (feelings), BOD-04/10/13 (limb treatment, infection, recovery), DMG-07/09 (material connections, part graphs), STR-01/02/05/06 (half-metre voxel walls and collapse), FIR-01/03 hooks, SGT-15 (map memory), LIF-02 (bells), WLD-02/03, ECO-06, ARC-08 (save/load), ARC-11/FLT-06 (LOD). Also noted by bs-002: `crew::losses_of` (which hands, feet and eyes a body has lost, by walking the part tree) and the `Ties` of messmates, friends and grudges are general, and would sit better in `life/body` and `life/mind` once Tachyon wants them; here they are game-side stand-ins.
 - **Open design questions carried from legacy** (not mechanics until answered): seamanship severity (SAIL-12), women aboard (CRW-19), superstition (CRW-20), how deep rigging goes (SAIL-14), curated vs free ship designer (SHP-14), whether the chart shows currents and wind shadow.

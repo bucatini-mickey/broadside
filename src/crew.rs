@@ -144,6 +144,10 @@ pub struct Person {
     pub arms: Arms,
     /// The state of his fighting: timers, nerve, who hurt him (`melee`).
     pub fray: Fray,
+    /// His mess, particular friend and hated officer (`bind`).
+    pub ties: Ties,
+    /// What he has lost for good: hands, feet, eyes (`Losses`).
+    pub lost: Losses,
 }
 
 /// The other six traits of legacy `11` (0..1, 0.5 is the common run of men).
@@ -184,6 +188,212 @@ pub struct Allegiance {
 pub struct Cravings {
     pub drink: f32,
     pub tobacco: f32,
+}
+
+/// Who a man belongs with (`docs/legacy/18` s4 plan: "messmates, a particular
+/// friend, a hated officer, so a shipmate killed means that shipmate"). Places
+/// are indices into the roll of the ship he belongs to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Ties {
+    /// His mess: the captain dines alone (0), the officers together (1), the
+    /// people in messes of eight from 2 up, each within one watch.
+    pub mess: u16,
+    /// His particular friend, who has him for his friend in turn.
+    pub friend: Option<usize>,
+    /// An officer he hates.
+    pub grudge: Option<usize>,
+}
+
+/// Men to a mess (a seaman's mess at the long table between two guns).
+pub const MESS_SIZE: usize = 8;
+
+/// Tell off messes, friends and grudges for a company. Drawn from a stream of
+/// its own so nothing else about the company changes.
+pub fn bind(people: &mut [Person]) {
+    let mut seed = people.len() as u64 * 7919;
+    for p in people.iter().take(4) {
+        seed = seed.wrapping_mul(131).wrapping_add(p.family.bytes().fold(3u64, |h, b| h.wrapping_mul(257).wrapping_add(b as u64)));
+    }
+    let mut rng = Rng::new(seed);
+    for p in people.iter_mut() {
+        p.ties = Ties::default();
+    }
+    let officer = |p: &Person| matches!(p.role, Role::Captain | Role::Lieutenant | Role::Midshipman);
+    let mut next: Vec<(bool, u16, usize)> = vec![(false, 2, 0), (true, 2, 0)];
+    let (mut officers, mut messes): (Vec<usize>, Vec<Vec<usize>>) = (Vec::new(), Vec::new());
+    for i in 0..people.len() {
+        if officer(&people[i]) {
+            people[i].ties.mess = if people[i].role == Role::Captain { 0 } else { 1 };
+            if people[i].role != Role::Captain {
+                officers.push(i);
+            }
+            continue;
+        }
+        // Fill this watch's open mess, then begin another. Marines and boys mess
+        // with their own kind by being ordered by trade within the watch.
+        let w = people[i].starboard_watch as usize;
+        if next[w].2 == 0 {
+            next[w].2 = MESS_SIZE;
+            next[w].1 = 2 + messes.len() as u16;
+            messes.push(Vec::new());
+        }
+        next[w].2 -= 1;
+        people[i].ties.mess = next[w].1;
+        messes[(next[w].1 - 2) as usize].push(i);
+    }
+    // A particular friend: the more sociable choose first, among their own
+    // mess, and only if the friend is free and willing.
+    for mess in &messes {
+        let mut order = mess.clone();
+        order.sort_by(|&a, &b| people[b].traits.sociability.total_cmp(&people[a].traits.sociability));
+        for &a in &order {
+            if people[a].ties.friend.is_some() || !rng.chance(0.25 + 0.7 * people[a].traits.sociability) {
+                continue;
+            }
+            let free: Vec<usize> = order.iter().copied().filter(|&b| b != a && people[b].ties.friend.is_none()).collect();
+            if free.is_empty() {
+                continue;
+            }
+            // Like with like: near him in age, and an honest man wants an honest friend.
+            let pick: Vec<(f32, usize)> = free.iter().map(|&b| (-(people[a].age as f32 - people[b].age as f32).abs() / 20.0 - (people[a].traits.honesty - people[b].traits.honesty).abs() + 0.5 * rng.f32(), b)).collect();
+            let best = pick.into_iter().max_by(|x, y| x.0.total_cmp(&y.0)).map(|x| x.1);
+            if let Some(b) = best {
+                people[a].ties.friend = Some(b);
+                people[b].ties.friend = Some(a);
+            }
+        }
+    }
+    // A hated officer: hot tempers, the undisciplined and the pressed hate
+    // one; nobody hates an officer who is himself an officer.
+    if !officers.is_empty() {
+        for i in 0..people.len() {
+            if officer(&people[i]) {
+                continue;
+            }
+            let p = &people[i];
+            let sore = 0.04 + 0.5 * (p.traits.temper - 0.5) + 0.4 * (0.5 - p.discipline) + if p.allegiance.cause == Cause::Pressed { 0.12 } else { 0.0 } + 0.2 * (0.5 - p.allegiance.captain);
+            if rng.chance(sore.clamp(0.0, 0.6)) {
+                let o = officers[rng.below(officers.len() as u32) as usize];
+                people[i].ties.grudge = Some(o);
+            }
+        }
+    }
+}
+
+/// How much what befalls `b` weighs on `a`, from his ties: a particular friend
+/// 1.0, a messmate 0.5, any other shipmate 0.1, himself 0, and an officer he
+/// hates -0.5 (his hurt is a satisfaction, not a grief). Indices are into the
+/// roll both belong to.
+pub fn weight(people: &[Person], a: usize, b: usize) -> f32 {
+    if a == b || a >= people.len() || b >= people.len() {
+        return 0.0;
+    }
+    let t = people[a].ties;
+    if t.friend == Some(b) {
+        1.0
+    } else if t.grudge == Some(b) {
+        -0.5
+    } else if t.mess == people[b].ties.mess && t.mess >= 2 {
+        0.5
+    } else {
+        0.1
+    }
+}
+
+/// What a man has lost for good: whole hands and feet (a severed forearm or
+/// shin takes the hand or foot beyond it) and eyes. Read off his body.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Losses {
+    pub hands: u8,
+    pub feet: u8,
+    pub eyes: u8,
+}
+
+impl Losses {
+    pub fn any(&self) -> bool {
+        self.hands + self.feet + self.eyes > 0
+    }
+
+    /// The share of a skill that is left to a man who has lost these (1.0 is
+    /// whole). One hand costs the topman half his work, both nearly all;
+    /// an eye costs a marksman or a lookout a good deal and the blind have
+    /// no marks; legs matter aloft and in a fight.
+    pub fn keeps(&self, skill: &str) -> f32 {
+        // What one hand, one foot, one eye costs, by skill (a share, 0..1).
+        let (h, f, e) = match skill {
+            "topwork" => (0.5, 0.45, 0.1),
+            "rigging" | "sailmaking" | "carpentry" => (0.55, 0.15, 0.15),
+            "melee" => (0.55, 0.3, 0.3),
+            "gunnery" => (0.4, 0.2, 0.1),
+            "gunlaying" => (0.2, 0.05, 0.4),
+            "musketry" => (0.5, 0.0, 0.5),
+            "helm" => (0.3, 0.1, 0.1),
+            "seamanship" => (0.2, 0.2, 0.05),
+            "lookout" => (0.0, 0.0, 0.4),
+            "navigation" => (0.1, 0.0, 0.2),
+            "cooking" => (0.4, 0.1, 0.1),
+            "medicine" => (0.6, 0.0, 0.3),
+            _ => (0.0, 0.0, 0.0),
+        };
+        let mut keep = (1.0f32 - h).powi(self.hands.min(2) as i32) * (1.0f32 - f).powi(self.feet.min(2) as i32) * (1.0f32 - e).powi(self.eyes.min(2) as i32);
+        // No eyes, no marks; no hands, no handwork.
+        if self.eyes >= 2 && e >= 0.2 {
+            keep = keep.min(0.05);
+        }
+        if self.hands >= 2 && h >= 0.4 {
+            keep = keep.min(0.08);
+        }
+        keep.max(0.02)
+    }
+}
+
+impl Person {
+    /// He has lost more than he had: his skills are re-weighed for good, once.
+    /// A loss never grows back; what is not worse than before changes nothing.
+    pub fn lose(&mut self, now: Losses) {
+        let was = self.lost;
+        let now = Losses { hands: now.hands.max(was.hands), feet: now.feet.max(was.feet), eyes: now.eyes.max(was.eyes) };
+        if now == was {
+            return;
+        }
+        for (i, s) in SKILLS.iter().enumerate() {
+            self.skills[i] = (self.skills[i] * now.keeps(s) / was.keeps(s)).max(0.0);
+        }
+        self.lost = now;
+    }
+}
+
+/// What a body has lost, by its plan: a hand counts as lost if it or anything
+/// above it on the arm is cut off (likewise a foot, and each eye).
+pub fn losses_of(body: &tachyon::life::body::Body, plan: &tachyon::life::body::BodyPlan) -> Losses {
+    let gone = |mut i: usize| -> bool {
+        loop {
+            if body.parts[i].severed {
+                return true;
+            }
+            match plan.parts[i].parent {
+                Some(p) => i = p,
+                None => return false,
+            }
+        }
+    };
+    let mut l = Losses::default();
+    for (i, part) in plan.parts.iter().enumerate() {
+        if part.inside {
+            continue;
+        }
+        let n = part.name.as_str();
+        if gone(i) {
+            if n.ends_with(" hand") {
+                l.hands += 1;
+            } else if n.ends_with(" foot") {
+                l.feet += 1;
+            } else if n.ends_with(" eye") {
+                l.eyes += 1;
+            }
+        }
+    }
+    l
 }
 
 /// A nickname from the most extreme trait, when it is extreme enough.
@@ -301,6 +511,8 @@ fn person(culture: &Culture, bg: &Background, rng: &mut Rng) -> Person {
         boarding: false,
         arms,
         fray: Fray::default(),
+        ties: Ties::default(),
+        lost: Losses::default(),
     };
     me.nickname = nickname(&me);
     me
@@ -373,6 +585,7 @@ pub fn company(culture: &Culture, n: usize, guns: usize, crew_per_gun: &[usize],
     for i in best(&people, "carpentry", (n / 60).max(1)) {
         people[i].role = Role::Carpenter;
     }
+    bind(&mut people);
     people
 }
 

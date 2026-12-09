@@ -142,3 +142,45 @@ impl GunState {
 pub const MAX_TRAIN: f32 = 12.0 * std::f32::consts::PI / 180.0;
 pub const MAX_ELEV: f32 = 8.0 * std::f32::consts::PI / 180.0;
 pub const MIN_ELEV: f32 = -4.0 * std::f32::consts::PI / 180.0;
+
+/// How far a gun traces round, either way of the beam: the training arc.
+/// Positive is toward the bow, negative toward the stern.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Arc {
+    pub aft: f32,
+    pub fore: f32,
+}
+
+/// What a bow or stern chaser can reach with her tackles through the bow or
+/// quarter port (`docs/legacy/10` s5, chasing): sixty degrees off the beam,
+/// thirty off her head or her wake. Dead ahead stays shut (`22`: nothing
+/// fires ahead until you con her onto the beam).
+pub const CHASE_TRAIN: f32 = 60.0 * std::f32::consts::PI / 180.0;
+
+/// The share of her length at each end where a gun counts as a chaser.
+pub const CHASE_ZONE: f32 = 0.22;
+
+impl Arc {
+    /// The broadside arc, the same either way.
+    pub const BROADSIDE: Arc = Arc { aft: MAX_TRAIN, fore: MAX_TRAIN };
+
+    /// The arc of a gun standing `frac` of the way from the bow (0) to the
+    /// stern (1): a gun in the bow can be trained well forward, one in the
+    /// stern well aft, and the rest only a little either way of the beam.
+    pub fn at(frac: f32) -> Arc {
+        Arc { aft: if frac >= 1.0 - CHASE_ZONE { CHASE_TRAIN } else { MAX_TRAIN }, fore: if frac <= CHASE_ZONE { CHASE_TRAIN } else { MAX_TRAIN } }
+    }
+
+    pub fn contains(&self, train: f32) -> bool {
+        train <= self.fore && train >= -self.aft
+    }
+
+    pub fn clamp(&self, train: f32) -> f32 {
+        train.clamp(-self.aft, self.fore)
+    }
+
+    /// Does she fire ahead or astern of the broadside's own arc?
+    pub fn chaser(&self) -> bool {
+        self.aft > MAX_TRAIN || self.fore > MAX_TRAIN
+    }
+}
