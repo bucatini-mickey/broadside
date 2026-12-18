@@ -6,8 +6,10 @@ use crate::crew::Role;
 use crate::data::{self, ShipClass};
 use crate::board;
 use crate::foul::{self, Foul};
+use crate::glass;
 use crate::melee;
 use crate::ship::{Fire, Mark, Ship};
+use crate::signals::{self, Reading};
 use tachyon::ballistics::{Ballistics, Body, ShotEvent, V3};
 use tachyon::craft::{self, CraftEvent};
 use tachyon::lang::Culture;
@@ -38,6 +40,9 @@ pub enum Scenario {
     FrigateDuel,
     /// A sloop against a brig and a cutter.
     Odds,
+    /// Your sloop with two brigs in company, against two brigs: ships you command
+    /// by signal.
+    Squadron,
     /// Two 74s.
     TheLine,
     /// A ship of your choice, the sea, nobody else.
@@ -50,6 +55,7 @@ impl Scenario {
             Scenario::Action => "Single action: brig against brig".into(),
             Scenario::FrigateDuel => "Frigate duel".into(),
             Scenario::Odds => "Against the odds: your sloop, a brig and a cutter".into(),
+            Scenario::Squadron => "A squadron: your sloop and two brigs against two brigs".into(),
             Scenario::TheLine => "Ship of the line: 74 against 74".into(),
             Scenario::FreeSailing(_) => "Free sailing".into(),
         }
@@ -124,11 +130,13 @@ impl Game {
             Scenario::Action => (vec![("brig_14", 3000.0, 5000.0, 0.4)], vec![("brig_14", 3900.0, 4300.0, 4.7)]),
             Scenario::FrigateDuel => (vec![("frigate_38", 2800.0, 5200.0, 0.4)], vec![("frigate_38", 4000.0, 4200.0, 4.5)]),
             Scenario::Odds => (vec![("sloop_18", 3000.0, 5200.0, 0.3)], vec![("brig_14", 4000.0, 4300.0, 4.6), ("cutter_8", 4400.0, 4700.0, 4.9)]),
+            Scenario::Squadron => (vec![("sloop_18", 3000.0, 5200.0, 0.3), ("brig_14", 2840.0, 5330.0, 0.3), ("brig_14", 3170.0, 5330.0, 0.3)], vec![("brig_14", 4000.0, 4300.0, 4.6), ("brig_14", 4160.0, 4440.0, 4.7)]),
             Scenario::TheLine => (vec![("ship_of_the_line_74", 2900.0, 5300.0, 0.4)], vec![("ship_of_the_line_74", 4100.0, 4200.0, 4.5)]),
             Scenario::FreeSailing(i) => (vec![(classes.get(i).map(|c| c.key.as_str()).unwrap_or("brig_14"), 3000.0, 5000.0, 0.4)], vec![]),
         };
-        for (k, x, y, h) in you {
-            g.add_ship(&class(k), 0, x, y, h, true);
+        // The first of yours is the flagship, which you command; the rest sail under captains of their own.
+        for (n, (k, x, y, h)) in you.into_iter().enumerate() {
+            g.add_ship(&class(k), 0, x, y, h, n == 0);
         }
         for (k, x, y, h) in them {
             g.add_ship(&class(k), 1, x, y, h, false);
@@ -136,9 +144,13 @@ impl Game {
         let you = &g.ships[0];
         let line = format!("You command the {} \"{}\", {} ({} guns, {} men). Your people are the {}.", you.name, you.meaning, you.class.name, you.guns.len(), you.class.max_crew, g.cultures[0].adjective);
         g.say(line, Rgb(236, 222, 180));
-        if g.ships.len() > 1 {
-            let names: Vec<String> = g.ships[1..].iter().map(|s| format!("the {} ({})", s.name, s.class.name)).collect();
-            g.say(format!("{} of the {} in sight to the north-east.", names.join(" and "), g.cultures[1].name), Rgb(236, 222, 180));
+        let side = |g: &Game, own: bool| -> Vec<String> { g.ships[1..].iter().filter(|s| (s.faction == 0) == own).map(|s| format!("the {} ({})", s.name, s.class.name)).collect() };
+        let (consorts, enemies) = (side(&g, true), side(&g, false));
+        if !consorts.is_empty() {
+            g.say(format!("In company: {}. Signal them from the SIGNALS panel (4).", consorts.join(" and ")), Rgb(236, 222, 180));
+        }
+        if !enemies.is_empty() {
+            g.say(format!("{} of the {} in sight to the north-east.", enemies.join(" and "), g.cultures[1].name), Rgb(236, 222, 180));
             g.say("Beat to quarters (b), name your mark (n), and fire as they bear (f) or by broadside ([ and ]).", Rgb(170, 170, 180));
         }
         g
@@ -179,7 +191,7 @@ impl Game {
         self.time += SECS;
         self.sea.step(dt, self.wind);
         // Captains decide.
-        let contacts: Vec<Contact> = self.ships.iter().map(|s| Contact { id: s.id, x: s.craft.x, y: s.craft.y, vx: s.craft.vx, vy: s.craft.vy, faction: s.faction, struck: s.struck, hurt: ai::hurt(s), fighters: crate::crew::boarding_party(&s.people, &|i| s.able(&s.people[i]), 999).len() }).collect();
+        let contacts: Vec<Contact> = self.ships.iter().map(|s| Contact { id: s.id, x: s.craft.x, y: s.craft.y, heading: s.craft.heading, vx: s.craft.vx, vy: s.craft.vy, faction: s.faction, struck: s.struck, hurt: ai::hurt(s), fighters: crate::crew::boarding_party(&s.people, &|i| s.able(&s.people[i]), 999).len() }).collect();
         for i in 0..self.ships.len() {
             if let Some(cap) = self.captains[i].as_mut() {
                 ai::command(cap, &mut self.ships[i], &contacts, &self.sea, self.wind, dt);
@@ -208,6 +220,7 @@ impl Game {
         self.collide_ships();
         self.foul_step(dt);
         self.melee_step(dt);
+        self.signal_step(dt);
         // Shot in flight.
         {
             let mut bodies: Vec<Body> = self.ships.iter_mut().map(|s| s.craft.body(s.id)).collect();
@@ -373,11 +386,13 @@ impl Game {
             return;
         }
         let you = &self.ships[0];
+        // The enemy is every ship not of your side; ships in company with you do not count.
+        let mut enemies = self.ships.iter().filter(|s| s.faction != you.faction).peekable();
         if you.craft.state == tachyon::craft::Floating::Foundered {
             self.over = Some(format!("The {} has gone down under you.", you.name));
         } else if you.struck {
             self.over = Some("You have struck your colours.".into());
-        } else if self.ships[1..].iter().all(|s| s.struck || s.craft.state == tachyon::craft::Floating::Foundered) {
+        } else if enemies.peek().is_some() && enemies.all(|s| s.struck || s.craft.state == tachyon::craft::Floating::Foundered) {
             self.over = Some("The enemy has struck to you. A victory!".into());
         }
         if let Some(o) = self.over.clone() {
@@ -483,6 +498,105 @@ impl Game {
                     self.say(format!("The {na} and the {nb} come together rail to rail, and foul."), Rgb(255, 170, 110));
                     self.fouls.push(f);
                 }
+            }
+        }
+    }
+
+    /// Flags are made out by the ships that can see them: each, with her own
+    /// best lookout, takes a time set by the range (counted only while the
+    /// flags are plain enough to read, so smoke or fog stops it) (SIG-05).
+    /// Then a ship of the signaller's side that it was made to answers, and her
+    /// captain does as it says (SIG-03, SIG-04); the enemy makes it out and
+    /// does nothing (SIG-11). A hoist comes down once all it was made to have
+    /// answered it.
+    fn signal_step(&mut self, dt: f32) {
+        let n = self.ships.len();
+        let mut done: Vec<(usize, usize)> = Vec::new();
+        for i in 0..n {
+            // A ship gone down flies nothing.
+            if self.ships[i].craft.state == tachyon::craft::Floating::Foundered {
+                self.ships[i].flying = None;
+                self.ships[i].hoisting = None;
+                continue;
+            }
+            let Some(fly) = self.ships[i].flying.clone() else { continue };
+            for j in 0..n {
+                if j == i || self.ships[j].craft.state == tachyon::craft::Floating::Foundered || fly.read_by.contains(&j) {
+                    continue;
+                }
+                let seen = glass::look_flag(self, j, i, signals::READ_POWER);
+                if seen.clarity < signals::LEGIBLE {
+                    continue;
+                }
+                let need = signals::read_seconds(seen.range, self.ships[j].best_lookout());
+                let reading = &mut self.ships[j].reading;
+                let spent = match reading.iter_mut().find(|r| r.from == i && r.id == fly.id) {
+                    Some(r) => {
+                        r.spent += dt;
+                        r.spent
+                    }
+                    None => {
+                        reading.push(Reading { from: i, id: fly.id, spent: dt });
+                        dt
+                    }
+                };
+                if spent >= need {
+                    done.push((j, i));
+                }
+            }
+        }
+        for (j, i) in done {
+            self.made_out(i, j);
+        }
+        // Hoists that have come down are no longer being read.
+        let live: Vec<(usize, u32)> = self.ships.iter().enumerate().filter_map(|(i, s)| s.flying.as_ref().map(|f| (i, f.id))).collect();
+        for s in &mut self.ships {
+            s.reading.retain(|r| live.contains(&(r.from, r.id)));
+        }
+        // Answered by everyone it was made to: the flags come down in a few seconds.
+        for i in 0..n {
+            let Some(fly) = &self.ships[i].flying else { continue };
+            let should: Vec<usize> = (0..n)
+                .filter(|&k| k != i && self.ships[k].faction == self.ships[i].faction && fly.request.to.includes(k) && !self.ships[k].struck && self.ships[k].craft.state != tachyon::craft::Floating::Foundered)
+                .collect();
+            if !should.is_empty() && should.iter().all(|k| fly.answered.contains(k)) {
+                if let Some(f) = self.ships[i].flying.as_mut() {
+                    f.lower_at = f.lower_at.min(f.age + signals::LOWER_AFTER_ANSWER);
+                }
+            }
+        }
+    }
+
+    /// Ship `j` has made out the flags ship `i` is flying.
+    fn made_out(&mut self, i: usize, j: usize) {
+        let own = self.ships[j].faction == self.ships[i].faction;
+        let Some(fly) = self.ships[i].flying.as_mut() else { return };
+        if fly.read_by.contains(&j) {
+            return;
+        }
+        fly.read_by.push(j);
+        let request = fly.request;
+        let addressed = own && request.to.includes(j);
+        if addressed {
+            fly.answered.push(j);
+        }
+        let Some(sig) = signals::by_number(request.number) else { return };
+        let seen = &mut self.ships[j].made_out;
+        seen.push((i, request.number));
+        if seen.len() > 6 {
+            seen.remove(0);
+        }
+        let (from, reader) = (self.ships[i].name.clone(), self.ships[j].name.clone());
+        if j == 0 && i != 0 {
+            let how = if request.reply { "answers with" } else { "makes" };
+            self.say(format!("The {from} {how} {}.", signals::words(request.number)), Rgb(236, 222, 180));
+        } else if i == 0 && addressed {
+            self.say(format!("The {reader} has made out your signal."), Rgb(180, 210, 170));
+        }
+        // Only an officer of her own side, to whom it was made, obeys, and not an answer (the enemy reads it all the same).
+        if addressed && !request.reply && !self.ships[j].player && !self.ships[j].struck {
+            if let Some(cap) = self.captains[j].as_mut() {
+                cap.hear(sig, i);
             }
         }
     }

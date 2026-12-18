@@ -11,6 +11,7 @@ use crate::crew::{self, Person, Role};
 use crate::data::ShipClass;
 use crate::drill::{self, GunState, Store, DRILL, READY};
 use crate::hull::{self, GunSlot, Kinds, Layout};
+use crate::signals::{self, Flying, Hoisting, Reading, Request};
 use std::f32::consts::{PI, TAU};
 use tachyon::ballistics::{elevation_for, Shot};
 use tachyon::craft::Craft;
@@ -60,6 +61,8 @@ pub struct Orders {
     /// Heave her to: the foretopsail laid aback against the main and her head held about five
     /// points off the wind, so that she lies nearly still (SAIL-10).
     pub heave_to: bool,
+    /// A signal to make: a hand is found to bend it on and hoist it (SIG-02).
+    pub signal: Option<Request>,
 }
 
 /// Something that happened aboard, for the log.
@@ -100,6 +103,16 @@ pub struct Ship {
     pub stock_cool: f32,
     /// The mark her gun captains were last told to lay on (GUN-15).
     pub told: Option<usize>,
+    /// The signal locker: a signal asked for and not yet in hand, the one a hand is hoisting,
+    /// the one flying, the hoists of other ships she is making out, and what she has made out
+    /// (the last few: who made it, which number) (SIG-02, SIG-05).
+    pub asked: Option<Request>,
+    pub hoisting: Option<Hoisting>,
+    pub flying: Option<Flying>,
+    pub reading: Vec<Reading>,
+    pub made_out: Vec<(usize, u8)>,
+    /// Hoists she has made, to tell one from the next.
+    pub hoists: u32,
     rudder: f32,
     last_quarters: bool,
     last_watch: i32,
@@ -143,7 +156,7 @@ impl Ship {
             crew_kinds,
             people: Vec::new(),
             guns,
-            orders: Orders { course: Some(heading), sail: 0.75, quarters: false, fire: Fire::Hold, target: None, cut_free: false, boarders_away: false, heave_to: false },
+            orders: Orders { course: Some(heading), sail: 0.75, quarters: false, fire: Fire::Hold, target: None, cut_free: false, boarders_away: false, heave_to: false, signal: None },
             set: 0.75,
             powder: 0,
             shot: 0,
@@ -155,6 +168,12 @@ impl Ship {
             turnout_cool: 0.0,
             stock_cool: 0.0,
             told: None,
+            asked: None,
+            hoisting: None,
+            flying: None,
+            reading: Vec::new(),
+            made_out: Vec::new(),
+            hoists: 0,
             rudder: 0.0,
             last_quarters: false,
             last_watch: -1,
@@ -481,6 +500,94 @@ impl Ship {
         self.notes.push(Note { text: text.into(), urgent });
     }
 
+    /// Who bends on and hoists a signal: a midshipman for choice, else a
+    /// lieutenant, the master, the boatswain, his mates, a waister or a boy,
+    /// the better seaman first; never the captain, a man at the guns, in a
+    /// fight or on loan from another ship (SIG-02). Place in `people`.
+    pub fn signal_hand(&self) -> Option<usize> {
+        let rank = |r: Role| match r {
+            Role::Midshipman => 0,
+            Role::Lieutenant => 1,
+            Role::Master => 2,
+            Role::Boatswain => 3,
+            Role::BosunsMate => 4,
+            Role::Waister => 5,
+            Role::Boy => 6,
+            _ => 99,
+        };
+        (0..self.people.len())
+            .filter(|&i| {
+                let p = &self.people[i];
+                rank(p.role) < 99 && p.gun.is_none() && !p.boarding && !p.fray.engaged && !p.fray.turned_out && p.home.is_none() && self.able(p)
+            })
+            .min_by(|&a, &b| rank(self.people[a].role).cmp(&rank(self.people[b].role)).then(self.people[b].skill("seamanship").total_cmp(&self.people[a].skill("seamanship"))))
+    }
+
+    /// The best lookout she has aboard, 0..1: the man who reads another
+    /// ship's flags for her (SIG-05).
+    pub fn best_lookout(&self) -> f32 {
+        self.people.iter().filter(|p| self.able(p)).map(|p| p.skill("lookout")).fold(0.0, f32::max)
+    }
+
+    /// The signal locker. A signal asked for is given to a hand, who bends
+    /// on the flags and runs them up in eight to twenty seconds by his
+    /// seamanship (slower for a man afraid); if he falls the next man begins
+    /// it again from the start. What flies comes down when its time is up.
+    /// (SIG-02)
+    fn signal_work(&mut self, dt: f32) {
+        if let Some(f) = &mut self.flying {
+            f.age += dt;
+            if f.age >= f.lower_at {
+                self.flying = None;
+            }
+        }
+        if self.struck {
+            // She has hauled down her colours and her flags with them.
+            self.hoisting = None;
+            self.asked = None;
+            self.flying = None;
+            self.orders.signal = None;
+            return;
+        }
+        if let Some(r) = self.orders.signal.take() {
+            // A newer signal replaces one still being bent on.
+            self.hoisting = None;
+            self.asked = Some(r);
+        }
+        if let Some(h) = self.hoisting {
+            if !self.people.get(h.hand).is_some_and(|p| self.able(p)) {
+                self.hoisting = None;
+                self.asked = Some(h.request);
+            }
+        }
+        if self.hoisting.is_none() {
+            if let Some(r) = self.asked {
+                if let Some(hand) = self.signal_hand() {
+                    let p = &self.people[hand];
+                    let left = signals::hoist_seconds(p.skill("seamanship") * (1.0 - 0.5 * crew::flinch(p)));
+                    let text = format!("{} bends on the flags: {}.", p.name(), signals::words(r.number));
+                    self.asked = None;
+                    self.hoisting = Some(Hoisting { request: r, hand, left });
+                    if !r.reply {
+                        self.note(text, false);
+                    }
+                }
+            }
+        }
+        if let Some(h) = &mut self.hoisting {
+            h.left -= dt;
+            if h.left <= 0.0 {
+                let request = h.request;
+                self.hoisting = None;
+                self.hoists += 1;
+                self.flying = Some(Flying { request, id: self.hoists, age: 0.0, lower_at: signals::FLY_SECONDS, read_by: Vec::new(), answered: Vec::new() });
+                if !request.reply {
+                    self.note(format!("{} is flying.", signals::words(request.number)), false);
+                }
+            }
+        }
+    }
+
     /// One tick of command, crew and guns (`dt` seconds). Returns the shot
     /// she fires. `mark` describes the ship her guns are laid on.
     pub fn step(&mut self, dt: f32, sea: &Sea, wind: (f32, f32), mark: Option<Mark>) -> Vec<Shot> {
@@ -509,6 +616,7 @@ impl Ship {
         }
         self.hear_orders(dt);
         self.settle_nerves(dt);
+        self.signal_work(dt);
         self.steer(dt, wind);
         self.make_sail(dt, wind);
         if self.orders.quarters {

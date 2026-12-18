@@ -5,10 +5,13 @@
 //! He chooses a mission and carries it out with exactly the orders a player
 //! has (course, sail, quarters, fire, target), so he can do nothing you
 //! cannot. A dull captain thinks less often, and so is always a little
-//! behind the action.
+//! behind the action. A signal he has read from a ship of his own side comes
+//! before his own judgement and holds him for as long as his discipline says
+//! (`Captain::hear`, `Held`; `signals`).
 
 use crate::crew::Person;
-use crate::ship::{wrap, Fire, Ship};
+use crate::ship::{wrap, Fire, Note, Ship};
+use crate::signals::{self, Addressee, Effect, Request, Signal};
 use std::f32::consts::PI;
 use tachyon::sea::Sea;
 
@@ -26,8 +29,26 @@ pub enum Mission {
     Board(usize),
     /// Boarders on deck: hold her steady and fight them off.
     Repel,
+    /// Keep station this many metres astern of a ship, on a signal (SIG-03).
+    Station(usize, f32),
     /// Colours struck.
     Struck,
+}
+
+/// A signal he has read, and how long it holds him (SIG-03): until `left`
+/// runs out he does what it says, then he is his own man again (SIG-09).
+#[derive(Clone, Copy, Debug)]
+pub struct Held {
+    pub number: u8,
+    pub effect: Effect,
+    /// The ship that made it.
+    pub from: usize,
+    /// Seconds it still holds him.
+    pub left: f32,
+    /// He has thought about it (a dull captain takes longer to).
+    pub understood: bool,
+    /// What it asks once, and not again (an answer, a cheer), is done.
+    pub acted: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -36,12 +57,18 @@ pub struct Captain {
     pub wit: f32,
     pub aggression: f32,
     pub caution: f32,
+    /// How long an order holds him, and (when refusal is wired) whether he heeds one he dislikes (CAP-02).
+    pub discipline: f32,
     pub mission: Mission,
     /// Which beam he likes to fight on (+1 starboard).
     pub side: f32,
     next_think: f32,
     /// Seconds the deck has been theirs (boarders far outnumber his own men on it).
     pub lost_for: f32,
+    /// The signal that holds him, if any.
+    pub held: Option<Held>,
+    /// He has hove her to on a signal and must put her under way again when it lapses.
+    heaved: bool,
 }
 
 impl Captain {
@@ -51,11 +78,26 @@ impl Captain {
             wit: p.skill("navigation").max(0.3),
             aggression: p.bravery,
             caution: 1.0 - p.bravery * 0.5 - p.discipline * 0.3,
+            discipline: p.discipline,
             mission: Mission::Cruise,
             side: 1.0,
             next_think: 0.0,
             lost_for: 0.0,
+            held: None,
+            heaved: false,
         }
+    }
+
+    /// His nerve: his own, and the signal's if one is holding him.
+    pub fn dash(&self) -> f32 {
+        (self.aggression + self.held.filter(|h| h.understood).map(|h| h.effect.dash()).unwrap_or(0.0)).min(1.0)
+    }
+
+    /// He has read a signal made to him by ship `from`: it holds him for a
+    /// time set by his discipline, and he acts on it when he next thinks
+    /// (SIG-03).
+    pub fn hear(&mut self, s: &Signal, from: usize) {
+        self.held = Some(Held { number: s.number, effect: s.effect, from, left: signals::hold_seconds(self.discipline), understood: false, acted: false });
     }
 
     pub fn describe(&self) -> String {
@@ -66,9 +108,10 @@ impl Captain {
             Mission::Chase(_) => "in chase",
             Mission::Board(_) => "closing to board",
             Mission::Repel => "repelling boarders",
+            Mission::Station(..) => "keeping station",
             Mission::Struck => "struck",
         };
-        format!("{m}; skill {:.0}%, wit {:.0}%, dash {:.0}%, caution {:.0}%", self.skill * 100.0, self.wit * 100.0, self.aggression * 100.0, self.caution * 100.0)
+        format!("{m}; skill {:.0}%, wit {:.0}%, dash {:.0}%, caution {:.0}%, obedience {:.0}%", self.skill * 100.0, self.wit * 100.0, self.dash() * 100.0, self.caution * 100.0, self.discipline * 100.0)
     }
 }
 
@@ -78,6 +121,8 @@ pub struct Contact {
     pub id: usize,
     pub x: f32,
     pub y: f32,
+    /// Her heading (compass radians), as true as her position (CAP-07).
+    pub heading: f32,
     /// Her velocity over the ground (m/s) (true, like her position: CAP-07).
     pub vx: f32,
     pub vy: f32,
@@ -102,6 +147,18 @@ pub fn command(cap: &mut Captain, ship: &mut Ship, others: &[Contact], sea: &Sea
     if ship.struck {
         cap.mission = Mission::Struck;
     }
+    // A signal holds him for so long (his discipline's worth), and then he is his own man (SIG-09).
+    if let Some(h) = cap.held.as_mut() {
+        h.left -= dt;
+        if h.left <= 0.0 {
+            cap.held = None;
+        }
+    }
+    // She lies hove to only while a signal to lie quiet holds him.
+    if cap.heaved && !matches!(cap.held, Some(Held { effect: Effect::Anchor, understood: true, .. })) {
+        ship.orders.heave_to = false;
+        cap.heaved = false;
+    }
     // Is the deck lost? Boarders in number, and few of his own left on it.
     let (own, foe) = crate::melee::deck_strength(ship);
     if foe >= 3 && foe >= 2 * own + 2 {
@@ -119,8 +176,18 @@ pub fn command(cap: &mut Captain, ship: &mut Ship, others: &[Contact], sea: &Sea
         cap.next_think = 3.0 + 12.0 * (1.0 - cap.wit);
         decide(cap, ship, others, foe);
     }
+    pursue(cap, ship, others, sea, wind, dt);
+    obey(cap, ship);
+}
+
+/// Carry out the mission with the orders a player has.
+fn pursue(cap: &Captain, ship: &mut Ship, others: &[Contact], sea: &Sea, wind: (f32, f32), dt: f32) {
     let foe_ship = |id: usize| others.iter().find(|c| c.id == id).copied();
     match cap.mission {
+        Mission::Station(id, gap) => {
+            let Some(lead) = foe_ship(id) else { return };
+            keep_station(cap, ship, &lead, gap, others, sea, wind, dt);
+        }
         Mission::Struck => {
             ship.orders.fire = Fire::Hold;
             ship.orders.sail = 0.0;
@@ -169,7 +236,7 @@ pub fn command(cap: &mut Captain, ship: &mut Ship, others: &[Contact], sea: &Sea
             let range = dx.hypot(dy);
             let bearing = dx.atan2(-dy);
             // Far off, steer for her; close in, bring her abeam at his range.
-            let close = 250.0 + 500.0 * (1.0 - cap.aggression);
+            let close = 250.0 + 500.0 * (1.0 - cap.dash());
             let k = ((close * 2.5 - range) / (close * 1.5)).clamp(0.0, 1.0);
             let ideal = bearing - cap.side * (PI / 2.0) * k;
             ship.orders.course = Some(sailable(ideal, ship, sea, wind));
@@ -202,9 +269,20 @@ pub const CHASE_LEAVE: f32 = 450.0;
 /// Seconds the deck must be lost before even the boldest captain strikes.
 pub const LOST_SECS: f32 = 12.0;
 
+/// Metres astern of the ship that signalled that a captain keeps when told to
+/// form line of battle (the legacy 200 m), for each ship before him in the line.
+pub const LINE_GAP: f32 = 200.0;
+/// Metres astern of her that a captain keeps when told to come within hail: near enough to be heard
+/// with a speaking trumpet, and clear of her.
+pub const HAIL_GAP: f32 = 100.0;
+
 fn decide(cap: &mut Captain, ship: &mut Ship, others: &[Contact], boarders: usize) {
     if cap.mission == Mission::Struck {
         return;
+    }
+    // He has thought about the signal now (a dull captain is slow to).
+    if let Some(h) = cap.held.as_mut() {
+        h.understood = true;
     }
     // Boarders on the deck outrank every other thought.
     if boarders > 0 {
@@ -218,6 +296,35 @@ fn decide(cap: &mut Captain, ship: &mut Ship, others: &[Contact], boarders: usiz
         .map(|c| (c, (c.x - me.0).hypot(c.y - me.1)))
         .filter(|(_, r)| *r < 8000.0)
         .min_by(|a, b| a.1.total_cmp(&b.1));
+    // A signal he has read comes before his own judgement (SIG-03).
+    if let Some(h) = cap.held {
+        let leader = others.iter().find(|c| c.id == h.from && c.faction == ship.faction && !c.struck).map(|c| c.id);
+        // The line forms by ship number: the first astern of her that signalled, the next behind that.
+        let place = 1 + others.iter().filter(|c| c.faction == ship.faction && c.id != h.from && c.id < ship.id && !c.struck).count();
+        match (h.effect, leader, enemy) {
+            (Effect::FormLine, Some(l), _) => {
+                cap.mission = Mission::Station(l, LINE_GAP * place as f32);
+                return;
+            }
+            (Effect::ComeWithinHail, Some(l), _) => {
+                cap.mission = Mission::Station(l, HAIL_GAP);
+                return;
+            }
+            (Effect::Discontinue, _, Some((c, _))) => {
+                cap.mission = Mission::Flee(c.id);
+                return;
+            }
+            (Effect::Discontinue, _, None) => {
+                cap.mission = Mission::Cruise;
+                return;
+            }
+            (Effect::PrepareToBoard, _, Some((c, r))) if r < 3000.0 && hurt(ship) < 0.55 => {
+                cap.mission = Mission::Board(c.id);
+                return;
+            }
+            _ => {}
+        }
+    }
     let h = hurt(ship);
     let mine = crate::crew::boarding_party(&ship.people, &|i| ship.able(&ship.people[i]), 999).len();
     cap.mission = match enemy {
@@ -229,7 +336,7 @@ fn decide(cap: &mut Captain, ship: &mut Ship, others: &[Contact], boarders: usiz
                 Mission::Struck
             } else if h > 0.55 - 0.3 * cap.caution {
                 Mission::Flee(c.id)
-            } else if r < 1500.0 && h < 0.35 && (c.hurt > 0.45 || (c.fighters * 2 < mine)) && mine * 5 >= c.fighters * 4 && cap.aggression > 0.45 {
+            } else if r < 1500.0 && h < 0.35 && (c.hurt > 0.45 || (c.fighters * 2 < mine)) && mine * 5 >= c.fighters * 4 && cap.dash() > 0.45 {
                 // She is crippled or short of hands, and we have the men: lay her aboard.
                 Mission::Board(c.id)
             } else if matches!(cap.mission, Mission::Board(id) if id == c.id) && r < 1500.0 && h < 0.5 && c.hurt > 0.3 {
@@ -260,11 +367,104 @@ fn chasing(was: Mission, ship: &Ship, c: &Contact, range: f32, hurt: f32) -> boo
     }
 }
 
+/// Keep her `gap` metres astern of `lead`: steer for the place while she is
+/// far from it, take the leader's heading once she is near, and ease or crack
+/// on to match the leader's speed and close the distance along her wake. The
+/// slack he allows himself is a captain's skill (40 m at 1.0, 160 m at 0.0).
+/// Guns are fought as they bear on the nearest enemy. (SIG-03; the signals
+/// "form line" and "come within hail")
+#[allow(clippy::too_many_arguments)]
+fn keep_station(cap: &Captain, ship: &mut Ship, lead: &Contact, gap: f32, others: &[Contact], sea: &Sea, wind: (f32, f32), dt: f32) {
+    let (sx, sy) = (lead.heading.sin(), -lead.heading.cos());
+    let (px, py) = (lead.x - sx * gap, lead.y - sy * gap);
+    let (dx, dy) = (px - ship.craft.x, py - ship.craft.y);
+    let dist = dx.hypot(dy);
+    let slack = 40.0 + 120.0 * (1.0 - cap.skill);
+    let mut want = if dist > 2.0 * slack { dx.atan2(-dy) } else { lead.heading };
+    // A place she cannot lay is not to be reached by flying from tack to tack: she holds the tack she is on,
+    // as close to it as she can lie (she does not yet work to windward by tacking: SAIL-08).
+    let from_wind = wind.0.atan2(-wind.1) + PI;
+    let close = pointing(ship);
+    if wrap(want - from_wind).abs() < close {
+        let side = if wrap(ship.craft.heading - from_wind) >= 0.0 { 1.0 } else { -1.0 };
+        want = from_wind + side * close;
+    }
+    ship.orders.course = Some(sailable(want, ship, sea, wind));
+    // Her place is ahead of him (along the leader's heading) while he is behind it.
+    let along = dx * sx + dy * sy;
+    let her_speed = lead.vx.hypot(lead.vy);
+    let want_speed = (her_speed + 0.02 * along).clamp(0.0, 12.0);
+    ship.orders.sail = if dist > 4.0 * slack { 1.0 } else { (ship.orders.sail + 0.03 * (want_speed - ship.craft.speed()) * dt).clamp(0.1, 1.0) };
+    // As they bear: the nearest enemy within range is the mark.
+    let me = (ship.craft.x, ship.craft.y);
+    let foe = others.iter().filter(|c| c.faction != ship.faction && !c.struck).map(|c| (c.id, (c.x - me.0).hypot(c.y - me.1))).min_by(|a, b| a.1.total_cmp(&b.1));
+    match foe {
+        Some((id, r)) if r < 2500.0 => {
+            ship.orders.quarters = true;
+            ship.orders.target = Some(id);
+            ship.orders.fire = if r < 1500.0 { Fire::AtWill } else { Fire::Hold };
+        }
+        _ => {
+            ship.orders.quarters = false;
+            ship.orders.fire = Fire::Hold;
+        }
+    }
+}
+
+/// What a signal he has understood asks of him that is not a mission: canvas,
+/// lying quiet, an answer, a cheer (SIG-03). Missions it sets are in `decide`.
+fn obey(cap: &mut Captain, ship: &mut Ship) {
+    let Some(h) = cap.held else { return };
+    if !h.understood || cap.mission == Mission::Struck {
+        return;
+    }
+    match h.effect {
+        Effect::AllSail => ship.orders.sail = 1.0,
+        Effect::Anchor => {
+            // No anchor to let go yet (SEA-ANCH): she lies hove to, guns quiet.
+            ship.orders.heave_to = true;
+            ship.orders.fire = Fire::Hold;
+            cap.heaved = true;
+        }
+        _ => {}
+    }
+    if h.acted {
+        return;
+    }
+    if let Some(held) = cap.held.as_mut() {
+        held.acted = true;
+    }
+    match h.effect {
+        Effect::ReportDamage => {
+            // He answers: the state of her in the log (for the ship that asked), and flags back.
+            let state = hurt(ship);
+            let (fit, hurt_men, dead) = ship.muster();
+            let guns = ship.guns.iter().filter(|g| g.disabled).count();
+            let text = format!("The {} reports: {:.0} t of water in her, {guns} guns dismounted; {fit} fit, {hurt_men} hurt, {dead} dead.", ship.name, ship.craft.water_inside / 1000.0);
+            ship.notes.push(Note { text, urgent: h.from == 0 });
+            ship.orders.signal = Some(Request { number: signals::damage_reply(state), to: Addressee::Ship(h.from), reply: true });
+        }
+        Effect::WellDone => {
+            // A word of praise: the men are heartened, a little of their fear goes (stand-in for PSY-04).
+            for p in ship.people.iter_mut() {
+                p.fear = (p.fear - 0.15).max(0.0);
+            }
+            ship.notes.push(Note { text: format!("The {}'s company are heartened by the signal.", ship.name), urgent: h.from == 0 });
+        }
+        _ => {}
+    }
+}
+
+/// How close to the wind she can lie (radians): 67 degrees for a square-rigger, 50 for a cutter.
+pub fn pointing(ship: &Ship) -> f32 {
+    if ship.class.rig() == crate::data::Rig::Cutter { 50f32 } else { 67f32 }.to_radians()
+}
+
 /// The nearest course to `want` she can lay (nothing within 67 degrees of
 /// the wind for a square-rigger) with clear water ahead for a few cables.
 pub fn sailable(want: f32, ship: &Ship, sea: &Sea, wind: (f32, f32)) -> f32 {
     let from_wind = wind.0.atan2(-wind.1) + PI;
-    let close = if ship.class.rig() == crate::data::Rig::Cutter { 50f32 } else { 67f32 }.to_radians();
+    let close = pointing(ship);
     let draft = ship.craft.draft() + 1.5;
     let (x, y) = (ship.craft.x, ship.craft.y);
     let clear = |h: f32| (1..=16).all(|s| sea.water_depth(x + h.sin() * 30.0 * s as f32, y - h.cos() * 30.0 * s as f32) > draft);

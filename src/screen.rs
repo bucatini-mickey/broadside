@@ -6,7 +6,7 @@
 //! | at the level you look   +-----------------------------------+
 //! | at, with her people at  | status: time, heading in points,  |
 //! | their work              | log, wind, sail, quarters         |
-//! |                         | 1 LOG 2 CREW 3 ORDERS 4 SHIP 5 KEYS|
+//! |                         | 1 LOG 2 CREW 3 ORDERS 4 SIGNALS 5 SHIP 6 KEYS|
 //! |                         |   one panel, the full width       |
 //! +-------------------------+-----------------------------------+
 //! | the keys worth keeping in front of you                       |
@@ -17,6 +17,7 @@ use crate::drill;
 use crate::game::Game;
 use crate::glass::{self, Glass};
 use crate::ship::{wrap, Fire, Ship};
+use crate::signals::{self, Addressee, Request};
 use std::f32::consts::{PI, TAU};
 use tachyon::ballistics::{Placement, V3};
 use tachyon::craft;
@@ -29,11 +30,40 @@ pub enum Panel {
     Log,
     Crew,
     Orders,
+    /// The signal book, what is flying, and your squadron (UI-06).
+    Signals,
     Ship,
     Keys,
 }
 
-pub const PANELS: [&str; 5] = ["LOG", "CREW", "ORDERS", "SHIP", "KEYS"];
+pub const PANELS: [&str; 6] = ["LOG", "CREW", "ORDERS", "SIGNALS", "SHIP", "KEYS"];
+
+impl Panel {
+    /// The panel after this one, for Tab.
+    pub fn next(self) -> Panel {
+        match self {
+            Panel::Log => Panel::Crew,
+            Panel::Crew => Panel::Orders,
+            Panel::Orders => Panel::Signals,
+            Panel::Signals => Panel::Ship,
+            Panel::Ship => Panel::Keys,
+            Panel::Keys => Panel::Log,
+        }
+    }
+
+    /// The panel on key `1`..`6`.
+    pub fn on_key(c: char) -> Option<Panel> {
+        Some(match c {
+            '1' => Panel::Log,
+            '2' => Panel::Crew,
+            '3' => Panel::Orders,
+            '4' => Panel::Signals,
+            '5' => Panel::Ship,
+            '6' => Panel::Keys,
+            _ => return None,
+        })
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -59,6 +89,64 @@ pub struct Ui {
     pub message: String,
     pub confirm_strike: bool,
     pub glass: Glass,
+    /// The SIGNALS panel: the signal chosen (a place in the book), and whom it is for
+    /// (0 the squadron, then each ship in company with you in turn).
+    pub sig: usize,
+    pub sig_to: usize,
+}
+
+/// The ships of your own side in company with you, by number (not your own).
+pub fn consorts(g: &Game) -> Vec<usize> {
+    let you = g.you();
+    (1..g.ships.len()).filter(|&i| g.ships[i].faction == you.faction && !g.ships[i].struck).collect()
+}
+
+/// The words for whom a signal is made to.
+pub fn addressee_words(g: &Game, to: Addressee) -> String {
+    match to {
+        Addressee::Squadron => "the squadron".into(),
+        Addressee::Ship(i) => g.ships.get(i).map(|s| format!("the {}", s.name)).unwrap_or_else(|| "no ship".into()),
+    }
+}
+
+impl Ui {
+    /// Whom the signal chosen is made to now: the squadron, or one of the ships in company.
+    pub fn addressee(&self, g: &Game) -> Addressee {
+        match consorts(g).get(self.sig_to.wrapping_sub(1)) {
+            Some(&i) if self.sig_to > 0 => Addressee::Ship(i),
+            _ => Addressee::Squadron,
+        }
+    }
+
+    /// Keys in the SIGNALS panel: up and down choose a signal, left and right
+    /// whom it is for, Enter makes it (a hand is sent to hoist it). Says what
+    /// came of it, if anything did; `None` for a key the panel does not use.
+    pub fn signal_key(&mut self, g: &mut Game, key: Key) -> Option<String> {
+        let n = signals::BOOK.len();
+        let ships = consorts(g).len();
+        match key {
+            Key::Up => self.sig = (self.sig + n - 1) % n,
+            Key::Down => self.sig = (self.sig + 1) % n,
+            Key::Left => self.sig_to = (self.sig_to + ships) % (ships + 1),
+            Key::Right => self.sig_to = (self.sig_to + 1) % (ships + 1),
+            Key::Enter => {
+                let to = self.addressee(g);
+                let number = signals::BOOK[self.sig.min(n - 1)].number;
+                let you = &mut g.ships[0];
+                if you.struck {
+                    return Some("A ship that has struck makes no signals.".into());
+                }
+                you.orders.signal = Some(Request { number, to, reply: false });
+                return Some(format!("Make {} to {}: a hand is sent to the flag locker.", signals::words(number), addressee_words(g, to)));
+            }
+            _ => return None,
+        }
+        // The addressee may have gone (a consort struck): fall back to the squadron.
+        if self.sig_to > consorts(g).len() {
+            self.sig_to = 0;
+        }
+        Some(String::new())
+    }
 }
 
 impl Ui {
@@ -82,6 +170,8 @@ impl Ui {
             message: String::new(),
             confirm_strike: false,
             glass: Glass::new(true),
+            sig: 0,
+            sig_to: 0,
         }
     }
 }
@@ -154,6 +244,7 @@ pub fn draw(f: &mut Frame, g: &Game, ui: &mut Ui) {
         Panel::Log => draw_log(f, g, ui, body),
         Panel::Crew => draw_crew(f, g, ui, body),
         Panel::Orders => draw_orders(f, g, body, &t),
+        Panel::Signals => draw_signals(f, g, ui, body),
         Panel::Ship => draw_ship_info(f, g, body, &t),
         Panel::Keys => draw_keys(f, body, &t),
     }
@@ -165,6 +256,7 @@ fn panel_name(p: Panel) -> &'static str {
         Panel::Log => "LOG",
         Panel::Crew => "CREW",
         Panel::Orders => "ORDERS",
+        Panel::Signals => "SIGNALS",
         Panel::Ship => "SHIP",
         Panel::Keys => "KEYS",
     }
@@ -278,7 +370,11 @@ fn draw_chart(f: &mut Frame, g: &Game, ui: &Ui, area: Rect) {
     // Names beside the ships.
     for s in &g.ships {
         let (sx, sy) = to_screen(s.craft.x, s.craft.y);
-        let label = if s.struck { format!("{} (struck)", s.name) } else { s.name.clone() };
+        let mut label = if s.struck { format!("{} (struck)", s.name) } else { s.name.clone() };
+        // The flags she is flying, as the number at her masthead.
+        if let Some(fly) = &s.flying {
+            label += &format!(" [No. {}]", fly.request.number);
+        }
         let px = area.x + sx * 2 + 3 + (s.craft.length / ui.mpc) as i32;
         if sy >= 0 && sy < area.h && px < area.right() {
             let c = if s.faction == 0 { Rgb(240, 230, 190) } else { Rgb(240, 150, 120) };
@@ -437,6 +533,11 @@ fn draw_orders(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
         lines.push(("Hove to: the foretopsail aback, her head held off the wind.".into(), t.warn));
     }
     lines.push((format!("Quarters: {}", if you.orders.quarters { "the people are at their stations" } else { "stood down; the watch below is below" }), t.text));
+    match (&you.flying, &you.hoisting) {
+        (Some(f), _) => lines.push((format!("Signal flying: {}, to {}", signals::words(f.request.number), addressee_words(g, f.request.to)), t.warn)),
+        (None, Some(h)) => lines.push((format!("Signal being hoisted: {}, {:.0} s to go", signals::words(h.request.number), h.left.max(0.0)), t.warn)),
+        _ => {}
+    }
     let fire = match you.orders.fire {
         Fire::Hold => "hold your fire",
         Fire::AtWill => "fire as they bear, on the roll",
@@ -469,6 +570,116 @@ fn draw_orders(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
     let _ = drill::READY;
 }
 
+/// The colours of the flags for the digits 0-9.
+const FLAG_COLOURS: [Rgb; 10] = [
+    Rgb(226, 226, 226),
+    Rgb(200, 54, 50),
+    Rgb(56, 96, 206),
+    Rgb(232, 202, 62),
+    Rgb(62, 162, 84),
+    Rgb(120, 120, 140),
+    Rgb(232, 132, 52),
+    Rgb(152, 84, 172),
+    Rgb(72, 192, 202),
+    Rgb(232, 134, 172),
+];
+
+/// A hoist as coloured blocks, one flag to a digit of its number (`docs/legacy/20` s4).
+/// Returns the cells used.
+fn draw_hoist(f: &mut Frame, x: i32, y: i32, number: u8) -> i32 {
+    let mut cx = x;
+    for d in number.to_string().bytes() {
+        let c = FLAG_COLOURS[(d - b'0') as usize % 10];
+        f.set(cx, y, Cell::new(' ', c, c));
+        f.set(cx + 1, y, Cell::new(' ', c, c));
+        cx += 3;
+    }
+    cx - x
+}
+
+/// One row of a panel, if there is room for it.
+fn row(f: &mut Frame, r: Rect, y: &mut i32, s: &str, fg: Rgb, bg: Rgb) {
+    if *y < r.bottom() {
+        f.text_clip(r.x, *y, r.w, s, fg, bg);
+    }
+    *y += 1;
+}
+
+/// The SIGNALS panel (UI-06): the book, whom a signal is for, what a hand is
+/// hoisting and what flies (as flags), who has made it out and answered, and
+/// your squadron with each captain's skill, wit, dash, caution and obedience,
+/// what he is doing, and how long your last order holds him.
+fn draw_signals(f: &mut Frame, g: &Game, ui: &Ui, r: Rect) {
+    let t = ui.theme;
+    let you = g.you();
+    let mut y = r.y;
+    row(f, r, &mut y, "The signal book: up/down choose, left/right to whom, Enter makes it.", t.dim, t.bg);
+    row(f, r, &mut y, &format!("Made to: {}", addressee_words(g, ui.addressee(g))), t.title, t.bg);
+    for (k, s) in signals::BOOK.iter().enumerate() {
+        if y < r.bottom() {
+            let text = format!("{} {:>2}  {}", if k == ui.sig { '>' } else { ' ' }, s.number, s.text);
+            if k == ui.sig {
+                f.fill(Rect::new(r.x, y, r.w, 1), Cell::new(' ', t.pick_fg, t.pick_bg));
+                f.text_clip(r.x, y, r.w, &text, t.pick_fg, t.pick_bg);
+            } else {
+                f.text_clip(r.x, y, r.w, &text, t.text, t.bg);
+            }
+        }
+        y += 1;
+    }
+    y += 1;
+    if let Some(h) = &you.hoisting {
+        let who = you.people.get(h.hand).map(|p| p.name()).unwrap_or_default();
+        row(f, r, &mut y, &format!("Hoisting: {} to {}; {who} at it, {:.0} s to go.", signals::words(h.request.number), addressee_words(g, h.request.to), h.left.max(0.0)), t.warn, t.bg);
+    } else if let Some(a) = &you.asked {
+        row(f, r, &mut y, &format!("Asked for: {}; nobody is fit to bend it on.", signals::words(a.number)), t.bad, t.bg);
+    }
+    match &you.flying {
+        Some(fl) => {
+            if y < r.bottom() {
+                f.text_clip(r.x, y, r.w, "Flying:", t.title, t.bg);
+                let used = draw_hoist(f, r.x + 8, y, fl.request.number);
+                let text = format!("{} to {}", signals::words(fl.request.number), addressee_words(g, fl.request.to));
+                f.text_clip(r.x + 9 + used, y, (r.w - 9 - used).max(0), &text, t.text, t.bg);
+            }
+            y += 1;
+            let names = |v: &[usize]| if v.is_empty() { "nobody yet".to_string() } else { v.iter().map(|&i| format!("the {}", g.ships[i].name)).collect::<Vec<_>>().join(", ") };
+            row(f, r, &mut y, &format!("  up {:.0} s", fl.age), t.dim, t.bg);
+            for what in [format!("made out by {}.", names(&fl.read_by)), format!("answered by {}.", names(&fl.answered))] {
+                for part in ui::wrap(&what, (r.w - 4).max(8) as usize) {
+                    row(f, r, &mut y, &format!("  {part}"), t.dim, t.bg);
+                }
+            }
+        }
+        None => row(f, r, &mut y, "Flying: nothing.", t.dim, t.bg),
+    }
+    for &(from, number) in you.made_out.iter().rev().take(3) {
+        row(f, r, &mut y, &format!("  made out: the {} made {}", g.ships[from].name, signals::words(number)), t.text, t.bg);
+    }
+    y += 1;
+    row(f, r, &mut y, "Your squadron:", t.title, t.bg);
+    let ships = consorts(g);
+    if ships.is_empty() {
+        row(f, r, &mut y, "  nobody is in company with you.", t.dim, t.bg);
+    }
+    for i in ships {
+        let s = &g.ships[i];
+        let mut text = format!("the {} ({}), Captain {}", s.name, s.class.name, s.captain().name());
+        if let Some(Some(c)) = g.captains.get(i) {
+            text += &format!(": {}", c.describe());
+            if let Some(h) = c.held {
+                text += &format!("; holds to {} for {:.0} s{}", signals::words(h.number), h.left.max(0.0), if h.understood { "" } else { " (not yet understood)" });
+            }
+        }
+        if let Some(fl) = &s.flying {
+            text += &format!("; flying {}", signals::words(fl.request.number));
+        }
+        for part in ui::wrap(&text, (r.w - 2).max(8) as usize) {
+            row(f, r, &mut y, &format!("  {part}"), if s.struck { t.bad } else { t.text }, t.bg);
+        }
+    }
+}
+
 fn draw_ship_info(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
     let mut lines: Vec<(String, Rgb)> = Vec::new();
     for (i, s) in g.ships.iter().enumerate() {
@@ -496,7 +707,7 @@ fn draw_ship_info(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
     }
 }
 
-pub const KEYS: [(&str, &str); 27] = [
+pub const KEYS: [(&str, &str); 28] = [
     ("a d", "alter course 5 deg"),
     ("A D", "alter course 30 deg"),
     ("x", "steady as she goes"),
@@ -507,7 +718,7 @@ pub const KEYS: [(&str, &str); 27] = [
     ("n", "name your mark (next enemy)"),
     ("f", "fire as they bear / hold fire"),
     ("[ ]", "larboard / starboard broadside"),
-    ("1-5 Tab", "panels"),
+    ("1-6 Tab", "panels"),
     ("m", "walk mode: be the captain"),
     ("arrows", "walk (or move the cursor)"),
     ("< >", "climb down / up a ladder"),
@@ -519,8 +730,9 @@ pub const KEYS: [(&str, &str); 27] = [
     ("+ -", "zoom the chart"),
     ("space", "pause"),
     (", .", "slower / faster time"),
-    ("up down", "choose a man (crew panel)"),
-    ("Enter", "find him aboard (crew panel)"),
+    ("up down", "choose a man (crew) or a signal (signals)"),
+    ("left right", "to whom the signal is made (signals panel)"),
+    ("Enter", "find him aboard (crew) / make the signal (signals)"),
     ("S S", "strike your colours"),
     ("Esc", "back / leave walk or look"),
     ("q", "back to the menu"),
@@ -552,9 +764,9 @@ fn draw_footer(f: &mut Frame, g: &Game, ui: &Ui, r: Rect) {
     };
     if !msg.is_empty() {
         f.text_clip(r.x + 1, r.y, r.w - 2, &msg, t.warn, t.bg);
-        keybar(f, Rect::new(r.x + 1, r.y + 1, r.w - 2, 1), &[("1-5", "panels"), ("b", "quarters"), ("n", "mark"), ("f", "at will"), ("[ ]", "broadside"), ("m", "walk"), ("l", "look"), ("q", "menu")], &t);
+        keybar(f, Rect::new(r.x + 1, r.y + 1, r.w - 2, 1), &[("1-6", "panels"), ("b", "quarters"), ("n", "mark"), ("f", "at will"), ("[ ]", "broadside"), ("m", "walk"), ("l", "look"), ("q", "menu")], &t);
     } else {
-        keybar(f, Rect::new(r.x + 1, r.y, r.w - 2, 2), &[("a/d", "course"), ("w/s", "sail"), ("b", "quarters"), ("n", "mark"), ("f", "fire at will"), ("[ ]", "broadside"), ("1-5", "panels"), ("m", "walk"), ("l", "look"), ("PgUp/Dn", "level"), ("space", "pause"), ("q", "menu")], &t);
+        keybar(f, Rect::new(r.x + 1, r.y, r.w - 2, 2), &[("a/d", "course"), ("w/s", "sail"), ("b", "quarters"), ("n", "mark"), ("f", "fire at will"), ("[ ]", "broadside"), ("1-6", "panels"), ("m", "walk"), ("l", "look"), ("PgUp/Dn", "level"), ("space", "pause"), ("q", "menu")], &t);
     }
 }
 

@@ -12,7 +12,7 @@
 //! - `ship`: a ship in commission: orders, helm, sail, quarters, guns
 //! - `ai`: captains for the ships you don't command
 //! - `game`: the world at sea, shot and its consequences, scenarios
-//! - `signals`: the code book of numbered signals
+//! - `signals`: the code book of numbered signals, and the locker that hoists, addresses and reads them
 //! - `contacts`: what a ship knows of the others (seen, hull down, lost)
 //! - `glass`: a first-person look along a bearing, and the words for what is seen
 //! - `screen`: the command screen

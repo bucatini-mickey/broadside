@@ -1,9 +1,16 @@
-//! The code book of numbered signals (`docs/legacy/17` s3, `19` s3).
+//! The code book of numbered signals (`docs/legacy/17` s3, `19` s3), and the
+//! locker that makes them.
 //!
 //! The twelve flags and what each asks of the captain who reads it, how long
 //! a hand takes to bend on and hoist them, and how long an order holds a
-//! captain. Hoisting by a real hand, reading through fog, misreading and
-//! refusal are not wired yet: this is the book itself.
+//! captain. A signal is asked for ([`Request`]), bent on and hoisted by a
+//! hand ([`Hoisting`], SIG-02), flies at the masthead ([`Flying`]) for whom
+//! it is addressed to (SIG-04), and is made out by each ship that can see
+//! the flags after a delay set by the range and her best lookout
+//! ([`Reading`], [`read_seconds`], SIG-05). What the captain does about it
+//! is `ai::Captain::hear` (SIG-03). Reading through fog and smoke goes
+//! through the sight model (`glass::look_flag`); misreading and refusal are
+//! not wired yet.
 
 /// What a signal asks of the ship that reads it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,6 +28,17 @@ pub enum Effect {
     Anchor,
     PrepareToBoard,
     WellDone,
+}
+
+impl Effect {
+    /// The nerve a captain who has read it gains while it holds him (x1, 0..1).
+    pub fn dash(self) -> f32 {
+        match self {
+            Effect::Engage(n) => n as f32 / 100.0,
+            Effect::PrepareToBoard => 0.3,
+            _ => 0.0,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -77,6 +95,85 @@ pub fn hold_seconds(discipline: f32) -> f32 {
     60.0 + 300.0 * discipline.clamp(0.0, 1.0)
 }
 
+/// A signal asked for: which, to whom, and whether it only answers one that
+/// was made to her (an answer is read but never obeyed, so two captains
+/// cannot signal each other for ever).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Request {
+    pub number: u8,
+    pub to: Addressee,
+    pub reply: bool,
+}
+
+/// A hand bending on the flags and running them up (SIG-02): who he is (a
+/// place in the ship's roll) and the seconds that are left of it.
+#[derive(Clone, Copy, Debug)]
+pub struct Hoisting {
+    pub request: Request,
+    pub hand: usize,
+    pub left: f32,
+}
+
+/// A signal at the masthead. `id` tells one hoist of hers from the next;
+/// `read_by` is every ship that has made it out (the enemy too), `answered`
+/// the ships of her own side it was made to that have.
+#[derive(Clone, Debug)]
+pub struct Flying {
+    pub request: Request,
+    pub id: u32,
+    /// Seconds it has flown, and the age at which the flags come down: the full
+    /// [`FLY_SECONDS`], or ten seconds after everyone it was made to has answered.
+    pub age: f32,
+    pub lower_at: f32,
+    pub read_by: Vec<usize>,
+    pub answered: Vec<usize>,
+}
+
+/// A hoist another ship is making out (SIG-05): the seconds she has had the
+/// flags plain enough to read.
+#[derive(Clone, Copy, Debug)]
+pub struct Reading {
+    pub from: usize,
+    pub id: u32,
+    pub spent: f32,
+}
+
+/// Seconds a hoist flies if nobody answers it: then the flags come down.
+pub const FLY_SECONDS: f32 = 120.0;
+
+/// Seconds the flags stay up after the last ship it was made to has answered.
+pub const LOWER_AFTER_ANSWER: f32 = 10.0;
+
+/// The glass the signal midshipman reads the flags with.
+pub const READ_POWER: f32 = 8.0;
+
+/// How plainly flags must show (`sight::Seen::clarity`) to be read at all.
+pub const LEGIBLE: f32 = 2.0;
+
+/// Seconds a ship takes to make a hoist out once its flags are plain: three
+/// seconds to find them and bring the glass to bear, then longer the further
+/// off they are and the poorer her best lookout (skill 0..1): a good lookout
+/// reads them at half a mile in about eight seconds, a poor one at two miles
+/// in about fifty (SIG-05).
+pub fn read_seconds(range: f32, lookout: f32) -> f32 {
+    3.0 + range.max(0.0) / 100.0 * (1.5 - lookout.clamp(0.0, 1.0))
+}
+
+/// The number she hoists to answer "Report your damage" (8): 12, "Well
+/// done", if she is little hurt, else 8, flown back as "I have damage"
+/// (`docs/legacy/19` s3).
+pub fn damage_reply(hurt: f32) -> u8 {
+    if hurt < 0.25 { 12 } else { 8 }
+}
+
+/// A hoist as the log and the panel say it: "No. 3, \"Make all sail\"".
+pub fn words(number: u8) -> String {
+    match by_number(number) {
+        Some(s) => format!("No. {}, \"{}\"", s.number, s.text),
+        None => format!("No. {number}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -98,5 +195,27 @@ mod tests {
         assert_eq!(hold_seconds(0.0), 60.0);
         assert_eq!(hold_seconds(1.0), 360.0);
         assert!(Addressee::Squadron.includes(3) && Addressee::Ship(2).includes(2) && !Addressee::Ship(2).includes(3));
+    }
+
+    #[test]
+    fn reading_takes_longer_far_off_and_with_a_poor_lookout() {
+        // Half a mile, a good lookout: a few seconds; two miles, a poor one: the best part of a minute.
+        assert!(read_seconds(800.0, 0.9) < 10.0, "{}", read_seconds(800.0, 0.9));
+        assert!(read_seconds(3200.0, 0.1) > 45.0, "{}", read_seconds(3200.0, 0.1));
+        for lookout in [0.0, 0.3, 0.6, 0.9] {
+            assert!(read_seconds(4000.0, lookout) > read_seconds(1000.0, lookout), "further takes longer");
+        }
+        for range in [500.0, 2000.0, 6000.0] {
+            assert!(read_seconds(range, 0.2) > read_seconds(range, 0.8), "a better lookout reads sooner");
+        }
+        assert!(read_seconds(0.0, 1.0) >= 3.0, "never instant");
+    }
+
+    #[test]
+    fn the_reply_to_a_call_for_damage_follows_how_hurt_she_is() {
+        assert_eq!(damage_reply(0.0), 12);
+        assert_eq!(damage_reply(0.6), 8);
+        assert_eq!(words(3), "No. 3, \"Make all sail\"");
+        assert_eq!(words(40), "No. 40");
     }
 }

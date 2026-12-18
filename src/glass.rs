@@ -239,6 +239,28 @@ pub fn look(g: &Game, i: usize, power: f32) -> Seen {
     sight::look(e, &t, &air(g, i), power, |x, y| g.sea.ground(x, y))
 }
 
+/// The flags at ship `to`'s masthead as a lookout of ship `from` makes them
+/// out, from his own masthead, through a glass of `power` (SIG-05): a small
+/// bright target a few metres tall at her trucks. Other ships' hulls and
+/// powder smoke across the line, the haze, the curve of the sea and the
+/// light all tell, as for any look. `clarity` of `signals::LEGIBLE` or more
+/// is flags that can be read.
+pub fn look_flag(g: &Game, from: usize, to: usize, power: f32) -> Seen {
+    let (a, b) = (&g.ships[from], &g.ships[to]);
+    let tide = g.sea.tide();
+    let eye = (a.craft.x, a.craft.y, tide + 0.85 * heights(a).1);
+    let (_, top) = heights(b);
+    let t = Target { x: b.craft.x, y: b.craft.y, bottom: tide + top - FLAG_DEEP, top: tide + top, hull: 0.0, breadth: FLAG_BREADTH, contrast: FLAG_CONTRAST };
+    let obstacles = g.ships.iter().enumerate().filter(|(i, _)| *i != from && *i != to).map(|(_, s)| Obstacle { x: s.craft.x, y: s.craft.y, radius: s.class.beam_m / 2.0, top: tide + heights(s).0 }).collect();
+    let air = Air { obstacles, ..air(g, to) };
+    sight::look(eye, &t, &air, power, |x, y| g.sea.ground(x, y))
+}
+
+/// A hoist of flags: about four metres deep and as many wide, bright against the sky.
+const FLAG_DEEP: f32 = 4.0;
+const FLAG_BREADTH: f32 = 4.0;
+const FLAG_CONTRAST: f32 = 0.6;
+
 /// What she is, as plainly as `seen` lets you say it.
 pub fn what(s: &Ship, seen: &Seen) -> String {
     let detail = seen.size / sight::EYE_ANGLE;

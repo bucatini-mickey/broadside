@@ -9,9 +9,10 @@ The engine (`../Tachyon`, its own repo; this crate depends on it by path) stays 
 cargo run --release                                                (from Broadside/)
 cargo run --release -- --scenario action --ticks 600 --quarters --snapshot snaps/bs.html
 cargo run --release -- --scenario line --bench 600 --auto --log
+cargo run --release -- --scenario squadron --bench 600 --signal 2 --log       (signal 2 to the squadron as it begins)
 cargo test --release
 ```
-Scenarios: action (brig v brig), frigates, odds (sloop v brig + cutter), line (74 v 74), free (`--class <key>`).
+Scenarios: action (brig v brig), frigates, odds (sloop v brig + cutter), squadron (your sloop and two brigs v two brigs, consorts commanded by signal), line (74 v 74), free (`--class <key>`).
 
 ## Layout
 ```
@@ -22,11 +23,12 @@ src/crew.rs    her company: generated names (tachyon::lang), backgrounds, 15 ski
 src/drill.rs   the nine-step gun drill (legacy rules: time from skill, fatigue, physique, ball and gun weight, hands); training arcs, wider for bow and stern chasers; time for a gun captain to understand a new mark (heed)
 src/melee.rs   hand-to-hand: cutlass, pike, pistol; skill, fatigue, will to fight; real wounds; the fallen stay (docs/MECHANICS.md)
 src/ship.rs    orders (course, sail, quarters, fire, mark, heave to); quartermaster steers; topmen set sail; drill; laying; firing; frightened by gunfire
-src/ai.rs      captains from their own person: skill, wit, dash, caution; missions; same orders as the player; chase / board / repel / strike
+src/ai.rs      captains from their own person: skill, wit, dash, caution, obedience; missions; same orders as the player; chase / board / repel / strike; station keeping and the signals he has read (Held)
+src/signals.rs the code book (12 signals), the locker (a hand hoists in 8-20 s; Request, Hoisting, Flying), who a signal is made to, reading by range and lookout (Reading, read_seconds)
 src/game.rs    the sea, ships, shot; splinters and shot wounds into bodies; dismounted guns; log; scenarios
 src/glass.rs   the glass (t) and the eye (T): first-person view held relative to her head, tilt, reticle, TAB holds a ship;
                bearings in points, aspect, range in cables; "a brig, hull up, bearing NNE, about 150 m" (tachyon::sight)
-src/screen.rs  the command screen (legacy 08_interface): ship pane, chart, status strip, 5 panels, walk/look/glass modes
+src/screen.rs  the command screen (legacy 08_interface): ship pane, chart, status strip, 6 panels (1 LOG 2 CREW 3 ORDERS 4 SIGNALS 5 SHIP 6 KEYS), walk/look/glass modes
 src/main.rs    menu, keys, headless --snapshot / --bench
 ```
 
@@ -43,7 +45,7 @@ Phase 1 playable: menu, 5 scenarios, all 7 classes, crews as creatures (capped a
 
 ## To port from the legacy game (in rough order)
 1. ~~The glass~~ done (see status). Left from `21`: the gun captain's fall-of-shot preview through the glass and on the chart.
-2. Signals and squadrons: the code book, hoisting, reading, obeying (`17`, `19`).
+2. Signals and squadrons (`17`, `19`): done (18 Dec): the book, a hand hoisting in 8-20 s, made to one ship or the squadron, read after a delay by range and lookout (smoke stops it), ten of the twelve obeyed by AI consorts for as long as their discipline holds them, the SIGNALS panel (4), `--scenario squadron`. Left: tack and wear (5, 6, wait on SAIL-08/09), misreading, refusal, Popham's code, repeating frigates, flags drawn at the mastheads, a fleet hierarchy.
 3. The tutorial courses (`22`), five missions passed from the ship's own state.
 4. Life aboard: watches and bells, meals from the casks, grog, sleep (`18`); psyche and morale, grievance, mutiny risk (`11`).
 5. The surgeon: tourniquet, splint, amputation, infection (engine work in `life/body`).

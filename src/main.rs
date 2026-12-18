@@ -4,11 +4,13 @@
 //!     cargo run --release -- --scenario action --ticks 600 --snapshot out.html
 //!     cargo run --release -- --scenario action --bench 600
 //!
-//! Scenarios: action, frigates, odds, line, free (a brig; --class <key> for another).
+//! Scenarios: action, frigates, odds, squadron, line, free (a brig; --class <key> for another).
+//! `--signal <n>` makes signal number n to the squadron as the bench begins (`--panel signals` shows it).
 
 
 use broadside::game::{Game as World_, Scenario, SECS};
 use broadside::glass::{self, Glass};
+use broadside::signals::{self, Addressee, Request};
 use broadside::{ai, data, screen};
 use broadside::screen::{Mode, Panel, Ui};
 use broadside::ship::Fire;
@@ -50,6 +52,7 @@ fn main_menu() -> Menu {
         ("Single action: brig against brig".into(), "Two 14-gun brigs off an island, a fresh breeze from the south-west. Beat to quarters, close her, and fight her guns with yours.".into()),
         ("Frigate duel".into(), "Two 38-gun frigates, 284 men apiece: the classic single-ship action of the age.".into()),
         ("Against the odds".into(), "Your 18-gun sloop against a brig and a cutter that mean to take you between them.".into()),
+        ("A squadron".into(), "Your sloop with two brigs in company, against two brigs. Your consorts have captains of their own: command them by signal (panel 4).".into()),
         ("Ship of the line".into(), "A 74 against a 74: three decks of guns, a battery below you cannot see, and six hundred men.".into()),
         ("Free sailing".into(), "Any ship you like, the sea, the tide and the wind, and nobody telling you what to do.".into()),
         ("Help: how to command".into(), "The keys, and the few worth remembering.".into()),
@@ -181,26 +184,21 @@ impl App {
                 _ => {}
             }
         }
+        // The signal book takes the arrows and Enter when it is showing: choose, address, make.
+        if ui.panel == Panel::Signals && ui.mode == Mode::Command {
+            if let Some(say) = ui.signal_key(g, k.key) {
+                ui.message = say;
+                return Flow::Continue;
+            }
+        }
         let you = &mut g.ships[0];
         match k.key {
             Key::Char('q') => {
                 self.state = State::Menu;
                 return Flow::Continue;
             }
-            Key::Tab => {
-                ui.panel = match ui.panel {
-                    Panel::Log => Panel::Crew,
-                    Panel::Crew => Panel::Orders,
-                    Panel::Orders => Panel::Ship,
-                    Panel::Ship => Panel::Keys,
-                    Panel::Keys => Panel::Log,
-                }
-            }
-            Key::Char('1') => ui.panel = Panel::Log,
-            Key::Char('2') => ui.panel = Panel::Crew,
-            Key::Char('3') => ui.panel = Panel::Orders,
-            Key::Char('4') => ui.panel = Panel::Ship,
-            Key::Char('5') => ui.panel = Panel::Keys,
+            Key::Tab => ui.panel = ui.panel.next(),
+            Key::Char(c @ '1'..='6') => ui.panel = Panel::on_key(c).unwrap_or(ui.panel),
             Key::Char('a') => you.alter_course(-5f32.to_radians()),
             Key::Char('d') => you.alter_course(5f32.to_radians()),
             Key::Char('A') => you.alter_course(-30f32.to_radians()),
@@ -236,7 +234,7 @@ impl App {
                     let mut next = cur;
                     for k in 1..=n {
                         let c = (cur + k) % n;
-                        if c != 0 && !g.ships[c].struck {
+                        if c != 0 && !g.ships[c].struck && g.ships[c].faction != g.ships[0].faction {
                             next = c;
                             break;
                         }
@@ -294,10 +292,11 @@ impl tachyon::app::Game for App {
                 Pick::Chosen(0) => self.start(Scenario::Action),
                 Pick::Chosen(1) => self.start(Scenario::FrigateDuel),
                 Pick::Chosen(2) => self.start(Scenario::Odds),
-                Pick::Chosen(3) => self.start(Scenario::TheLine),
-                Pick::Chosen(4) => self.state = State::Ships,
-                Pick::Chosen(5) => self.state = State::Help,
-                Pick::Chosen(6) | Pick::Back => return Flow::Quit,
+                Pick::Chosen(3) => self.start(Scenario::Squadron),
+                Pick::Chosen(4) => self.start(Scenario::TheLine),
+                Pick::Chosen(5) => self.state = State::Ships,
+                Pick::Chosen(6) => self.state = State::Help,
+                Pick::Chosen(7) | Pick::Back => return Flow::Quit,
                 _ => {}
             },
             State::Ships => match self.ships.key(&k) {
@@ -369,6 +368,7 @@ fn scenario_from(s: &str, class: Option<&str>) -> Scenario {
     match s {
         "frigates" => Scenario::FrigateDuel,
         "odds" => Scenario::Odds,
+        "squadron" => Scenario::Squadron,
         "line" => Scenario::TheLine,
         "free" => {
             let classes = data::load_all();
@@ -409,6 +409,9 @@ fn main() -> io::Result<()> {
             g.captains[1] = Some(ai::Captain::from(&g.ships[1].people[0]));
         }
         println!("{} built in {:.0} ms; {} creatures aboard", s.title(), t.elapsed().as_secs_f64() * 1000.0, g.ships.iter().map(|s| s.craft.scene.life.creatures.len()).sum::<usize>());
+        if let Some(number) = arg("--signal").and_then(|s| s.parse::<u8>().ok()) {
+            g.ships[0].orders.signal = Some(Request { number, to: Addressee::Squadron, reply: false });
+        }
         let t = Instant::now();
         for _ in 0..n {
             if flag("--board") && !g.fouls.is_empty() {
@@ -428,6 +431,19 @@ fn main() -> io::Result<()> {
             let fought: u32 = s.people.iter().map(|p| p.fray.blows).sum();
             println!("  muster: the {} {fit} fit, {hurt} hurt, {dead} dead; {fought} blows struck in hand-to-hand by her men", s.name);
         }
+        for s in &g.ships {
+            if s.hoists > 0 || !s.made_out.is_empty() {
+                println!("  signals: the {} made {} hoist(s) and has made out {}", s.name, s.hoists, s.made_out.iter().map(|(from, n)| format!("No. {n} from the {}", g.ships[*from].name)).collect::<Vec<_>>().join(", "));
+            }
+            if let Some(f) = &s.flying {
+                println!("  signals: the {} flies {} ({} s); made out by {} ships, answered by {}", s.name, signals::words(f.request.number), f.age as u32, f.read_by.len(), f.answered.len());
+            }
+            if let Some(Some(c)) = g.captains.get(s.id) {
+                if let Some(h) = c.held {
+                    println!("  signals: the {} holds to {} for {:.0} s more; {}", s.name, signals::words(h.number), h.left, c.describe());
+                }
+            }
+        }
         return Ok(());
     }
 
@@ -439,6 +455,9 @@ fn main() -> io::Result<()> {
         if flag("--auto") {
             g.captains[0] = Some(ai::Captain::from(&g.ships[0].people[0]));
         }
+        if let Some(number) = arg("--signal").and_then(|s| s.parse::<u8>().ok()) {
+            g.ships[0].orders.signal = Some(Request { number, to: Addressee::Squadron, reply: false });
+        }
         if flag("--quarters") {
             g.ships[0].orders.quarters = true;
             g.ships[0].orders.target = Some(1).filter(|_| g.ships.len() > 1);
@@ -448,6 +467,7 @@ fn main() -> io::Result<()> {
             ui.panel = match p.as_str() {
                 "crew" => Panel::Crew,
                 "orders" => Panel::Orders,
+                "signals" => Panel::Signals,
                 "ship" => Panel::Ship,
                 "keys" => Panel::Keys,
                 _ => Panel::Log,

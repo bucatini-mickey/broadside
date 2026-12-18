@@ -17,6 +17,6 @@ cargo run --release
 cargo run --release -- --scenario action --ticks 600 --quarters --snapshot snaps/bs.html
 cargo test --release
 ```
-Scenarios: `action`, `frigates`, `odds`, `line`, `free --class <key>`.
+Scenarios: `action`, `frigates`, `odds`, `squadron`, `line`, `free --class <key>`.
 
 The legacy game: `cd legacy`, then `python -m venv .venv`, `pip install -r requirements.txt`, and `PYTHONPATH=src python -m broadside.main` (see `legacy/README.md`).
