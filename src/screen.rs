@@ -433,6 +433,9 @@ fn draw_orders(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
     let course = you.orders.course.map(|c| format!("{} ({:03.0})", points(c), c.rem_euclid(TAU).to_degrees())).unwrap_or("none - the helm is lashed".into());
     lines.push((format!("Course: {course}; steering {}", points(you.craft.heading)), t.text));
     lines.push((format!("Sail: {} ordered, {:.0}% set", sail_words(you.orders.sail), you.set * 100.0), t.text));
+    if you.orders.heave_to {
+        lines.push(("Hove to: the foretopsail aback, her head held off the wind.".into(), t.warn));
+    }
     lines.push((format!("Quarters: {}", if you.orders.quarters { "the people are at their stations" } else { "stood down; the watch below is below" }), t.text));
     let fire = match you.orders.fire {
         Fire::Hold => "hold your fire",
@@ -493,12 +496,13 @@ fn draw_ship_info(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
     }
 }
 
-pub const KEYS: [(&str, &str); 26] = [
+pub const KEYS: [(&str, &str); 27] = [
     ("a d", "alter course 5 deg"),
     ("A D", "alter course 30 deg"),
     ("x", "steady as she goes"),
     ("c", "cut free of a fouled ship"),
     ("w s", "more / less sail"),
+    ("H", "heave to / get under way"),
     ("b", "beat to quarters / stand down"),
     ("n", "name your mark (next enemy)"),
     ("f", "fire as they bear / hold fire"),
@@ -561,7 +565,7 @@ pub fn scroll_log(log: &mut Log, by: i32) {
 
 #[allow(dead_code)]
 fn role_glyphs() -> Vec<(char, &'static str)> {
-    [Role::Captain, Role::Lieutenant, Role::GunCaptain, Role::Topman, Role::Marine, Role::BosunsMate, Role::Boy, Role::Waister].iter().map(|r| (r.glyph(), r.name())).collect()
+    [Role::Captain, Role::Lieutenant, Role::GunCaptain, Role::Topman, Role::Marine, Role::BosunsMate, Role::Surgeon, Role::Cook, Role::Boy, Role::Waister].iter().map(|r| (r.glyph(), r.name())).collect()
 }
 
 #[allow(dead_code)]

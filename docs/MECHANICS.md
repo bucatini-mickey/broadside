@@ -1,6 +1,6 @@
 # Broadside mechanics ledger
 
-Updated for bs-002 (second batch: bow and stern chasers GUN-27, the rooms SHP-10, messes and friends PSY-09, lasting losses BOD-12, the fallen BOD-06; before it bs-006, defenders turning out and the boarding AI, BRD-07). One row per mechanic found in the legacy design docs (`docs/legacy/*.md`), checked against the Rust port in `src/` as of commit 91d9553 (2026-10-31, branch `queue/broadside`, from main).
+Updated for bs-002 (third pass, 18 Dec: aim-heed delay GUN-15, warrant officers CRW-09, fear from gunfire PSY-02, heaving to SAIL-10, chase CAP-11; second batch: bow and stern chasers GUN-27, the rooms SHP-10, messes and friends PSY-09, lasting losses BOD-12, the fallen BOD-06; before it bs-006, defenders turning out and the boarding AI, BRD-07). One row per mechanic found in the legacy design docs (`docs/legacy/*.md`), checked against the Rust port in `src/` as of commit 91d9553 (2026-10-31, branch `queue/broadside`, from main).
 
 Completeness over polish. Rows are grouped by area; ids are stable handles for `depends on`.
 
@@ -19,21 +19,21 @@ Counts are by status; the full list is below.
 | Area | ported | partial | missing |
 |---|---|---|---|
 | Environment and sea | 7 | 5 | 12 |
-| Ship, hull and sailing | 16 | 6 | 19 |
+| Ship, hull and sailing | 16 | 7 | 18 |
 | Crew data and generation | 10 | 7 | 3 |
 | Life aboard | 1 | 7 | 9 |
 | Body and surgeon | 6 | 2 | 5 |
-| Psyche, discipline, morale | 0 | 2 | 13 |
+| Psyche, discipline, morale | 1 | 2 | 12 |
 | Gunnery | 15 | 7 | 8 |
 | Damage, fire, structures, items | 3 | 6 | 17 |
 | Boarding and contact | 9 | 0 | 1 |
-| Captains, AI, signals, fleet | 4 | 6 | 25 |
+| Captains, AI, signals, fleet | 4 | 7 | 24 |
 | Sight and knowledge | 9 | 3 | 8 |
 | Interface | 11 | 12 | 10 |
 | Tutorial, scenarios, sandbox | 1 | 3 | 12 |
 | World, campaign, economy | 0 | 2 | 25 |
 | Architecture and engine | 10 | 2 | 2 |
-| **Total (341 rows)** | **102** | **70** | **169** |
+| **Total (341 rows)** | **103** | **72** | **166** |
 
 Headline: the single-ship action (hull with real decks, crew as creatures, drill, laying, shot, holes, AI captains, grounding, glass) is ported. Everything above one ship's deck (signals, squadron command, campaign, world, economy), everything about the people's inner life (psyche, discipline, mutiny), the surgeon, boarding, fire, anchoring and the tutorial are missing. The sea itself (waves, tide, currents) is better in Tachyon than it ever was in the legacy game.
 
@@ -101,7 +101,7 @@ Headline: the single-ship action (hull with real decks, crew as creatures, drill
 | SAIL-07 | Yards braced to the wind | 07 | missing | game | SAIL-05 | foils trimmed, yards not shown braced |
 | SAIL-08 | Tacking as a timed evolution that can fail (miss stays, in irons) | 10 s2, P1 | missing | game | SAIL-03, CRW-10 | irons arise physically; no "ready about" crew evolution |
 | SAIL-09 | Wearing ship | 10 s2 | missing | game | SAIL-08 | |
-| SAIL-10 | Heaving to | 10 s2 | missing | game | SAIL-05 | |
+| SAIL-10 | Heaving to | 10 s2 | partial | game | SAIL-05 | `Orders.heave_to` (`H`): the foretopsail (a cutter's jib) is laid aback against the rest (`Ship::make_sail`, foil angle flipped), headsails and spanker come in, topsails only (`HOVE_TO_SAIL` 0.4), and the quartermaster keeps her head 55 deg off the wind (not a lashed helm) on the tack she was on (`HOVE_TO_ANGLE`, `hove_side`). Frigates and ships of the line lose about 70% of their way (to ~1.2 m/s, ~0.45 of that the tidal stream) and lie 60-70 deg off the wind; brigs and sloops slow as much but fall slowly off (85-105 deg after five minutes) as the helm loses way. The gunboat and cutter hardly answer the helm even under ordinary orders (free sailing, seed 4: a course 80 deg off was not taken in three minutes), so heaving to is untried for them. Test `tests/heave_to.rs`. Not yet: the evolution as timed crew work (SAIL-08), an AI mission to heave to (CAP-04), a lee drift figure |
 | SAIL-11 | Reefing topsails | 10 s2, 18 s2 | missing | game | SAIL-05 | |
 | SAIL-12 | Over-canvassing: sprung masts, split sails, capsize | 09 q1, 10 s6 | missing | both | ENV-04, SAIL-05 | open design question 09 q1 |
 | SAIL-13 | Sail handling aloft as acted work (loosing, furling, topmen can fall) | ST s6.3 | missing | game | SAIL-05, CRW-10 | |
@@ -126,7 +126,7 @@ Headline: the single-ship action (hull with real decks, crew as creatures, drill
 | CRW-06 | Generated names with meanings (people, ships) | 14 | ported | engine | | `tachyon::lang::Culture`; `Person.meaning`, `Ship.meaning` |
 | CRW-07 | Generated language blending, mutation, lexicon, families | 14 | ported | engine | | `tachyon::lang` |
 | CRW-08 | Place and nation names from the language | 14, 12 | partial | engine | WLD-01 | engine can; the game names no places |
-| CRW-09 | Rank and role set: master, boatswain, gunner, carpenter, purser, surgeon, cook, lookout, master's mates, captains of the tops | 10 s3 | partial | game | CRW-05 | roles in code: captain, lieutenant, midshipman, gun captain, gunner, topman, quartermaster, bosun's mate, carpenter's mate, marine, boy, waister. No surgeon, master, cook, purser, boatswain |
+| CRW-09 | Rank and role set: master, boatswain, gunner, carpenter, purser, surgeon, cook, lookout, master's mates, captains of the tops | 10 s3 | partial | game | CRW-05 | `crew::appoint` (before the gun bill, from the waisters, no dice): Surgeon and Cook from 50 hands, Master and Boatswain from 100, Purser from 250, each trained for the post (medicine, cooking, navigation, rigging raised to a professional's level, more with years at sea). They stand where their trade is: surgeon in the cockpit, cook in the galley, purser in the wardroom (cockpit at quarters, to help the surgeon), master with the officers, boatswain with the topmen (`Ship::room_post`, `station_of`); the boatswain turns out and cuts free like a bosun's mate; the rest are non-combatants and embark ahead of the gun crews. Glyphs `&` `b` `+` `c`. Test `tests/warrants.rs`. Still missing: the standing gunner (the name `Gunner` is taken by gun crew), lookouts, master's mates, captains of the tops; nobody does the surgeon's or cook's work yet (BOD-08, LIF-12) |
 | CRW-10 | Task and job scheduling (auto-routed repair jobs to free hands) | 00, 02 s3 | missing | both | CRW-01 | engine `life::mind::Task` is a base; no naval job board (pump, plug, splice) |
 | CRW-11 | Personality traits (bravery, temper, sociability, discipline, ambition, honesty, optimism, resilience) | 11 s"The data" | ported | game | CRW-03 | `crew::Traits` (sociability, temper, ambition, honesty, optimism, resilience) beside `bravery` and `discipline` |
 | CRW-12 | Allegiance (nation, cause, captain, ship) | 11 | partial | game | CRW-03 | `crew::Allegiance` (cause, captain, ship); nation waits on WLD-05 |
@@ -183,8 +183,8 @@ Headline: the single-ship action (hull with real decks, crew as creatures, drill
 
 | id | mechanic | source | status | side | depends on | where / note |
 |---|---|---|---|---|---|---|
-| PSY-01 | Psyche state (morale, stress, anxiety, depression, confidence, fear, grievance) | 11 s"Psyche" | partial | both | CRW-01 | **Stand-in only**: `melee::will` is one number per man, from bravery and discipline less pain, blood lost and fatigue, used only in hand-to-hand (below). No stored psyche, no fear from gunfire, no events, no ship aggregate; the engine `mind` still has none of these |
-| PSY-02 | Fear from gunfire within 400 m, scaled by bravery | 11 | missing | game | PSY-01 | |
+| PSY-01 | Psyche state (morale, stress, anxiety, depression, confidence, fear, grievance) | 11 s"Psyche" | partial | both | CRW-01 | **Stand-in only**: `melee::will` is one number per man, from bravery and discipline less pain, blood lost and fatigue, used only in hand-to-hand (below). Fear from gunfire is now stored (`Person.fear`, PSY-02); no other stored psyche, no events, no ship aggregate; the engine `mind` still has none of these |
+| PSY-02 | Fear from gunfire within 400 m, scaled by bravery | 11 | ported | game | PSY-01 | `Person.fear` (0..1): `Ship::hear_bang` from `Game::tick` and `hits`: every gun fired by another ship (1.0), a ball striking home (1.5), a ball in the sea (0.5) frightens men within 400 m (`crew::fright`: nearer more, `1.2 - bravery`; her own guns do not, that is PSY-05). It fades by itself, faster in the disciplined (`fear_after`, 40-70 s). Effects: lowers will to fight in hand-to-hand (`melee::will`), and slows the drill (skill x `1 - 0.5 flinch`, `flinch` = fear less discipline's share). `Ship::dread` is the ship's mean. Tests `tests/fear.rs`, `melee::tests`. Not yet: shown in the roster, morale aggregate (PSY-06), the other events (PSY-05) |
 | PSY-03 | Feelings with fade times and diminishing returns | 18 s4 | missing | engine | PSY-01 | general, move to engine |
 | PSY-04 | `appraise(event, weight)` through character | 18 s4 | missing | both | PSY-03 | |
 | PSY-05 | Events hooked up: gunfire, struck, shipmate hurt, own broadside, shot home, fed, soaked, slept | 18 s4 | missing | game | PSY-04 | |
@@ -217,7 +217,7 @@ Headline: the single-ship action (hull with real decks, crew as creatures, drill
 | GUN-12 | Range misjudged by skill; error re-rolled per lay | 16 s6 | ported | game | GUN-11 | `GunState.judged` |
 | GUN-13 | Training arc ±12 deg, elevation limits | 16 s6 | ported | game | GUN-11 | `drill::MAX_TRAIN/MAX_ELEV/MIN_ELEV` |
 | GUN-14 | Aim at the foot of walls, hull for ships | 16 s6 | partial | game | WLD-07 | ships only; no walls |
-| GUN-15 | Named target (`x` on look cursor), obeyed after comprehension delay 6 s + 26 s x (1 - skill) | 16 s5 | partial | game | GUN-11 | `Orders.target` and `n` cycles the next enemy; no delay, no look-cursor targeting |
+| GUN-15 | Named target (`x` on look cursor), obeyed after comprehension delay 6 s + 26 s x (1 - skill) | 16 s5 | partial | game | GUN-11 | The delay is in: a new `Orders.target` is heard by each gun captain in his own time, `drill::heed_time` = 6 s + 26 s x (1 - gunlaying) (`GunState.heed`, `Ship::hear_orders`, `told`); until then the gun keeps its lay and does not fire at the new mark (broadside orders still go off). The man is the gun's captain, or the lowest-numbered of the crew left. Test `tests/heed.rs`. `n` still cycles the next enemy; no look-cursor targeting (`x`) |
 | GUN-16 | Gun that cannot bear lays on what it can | 16 s5 | partial | game | GUN-15 | |
 | GUN-17 | Fire modes: hold, at will, broadside ripple | 02 s4, 08 | ported | game | GUN-02 | `Fire::{Hold,AtWill,Broadside}`; ripple bow to stern in `Ship.ripple` |
 | GUN-18 | Round shot flying under gravity and drag, ricochet off water | 15 s"The ball" | ported | engine | | `tachyon::ballistics`, `projectile` |
@@ -287,7 +287,7 @@ How tachyon creatures attack (`Species::Attack`, `Life::attack`): a weapon is a 
 - **Who fights.** Every tick, on each ship with men of two factions alive and on their feet (boarders keep their own faction; see `board::cross`), each man looks for the nearest foe on his deck. Marines, topmen, waisters, bosun's and carpenter's mates and officers go to meet the enemy within 12 cells; gun crews, the quartermaster and boys hold their posts and fight what comes to them or has struck them (for 8 s). The player's own man (`Control::Player`) strikes back but is never moved or broken. Only so many blades reach one man (a man beset by blows takes no more attackers for a moment), and a man closing with the enemy takes a moment to find his man before his first blow.
 - **Arms** (`Person::arms`, dealt from the man's own random stream by trade): officers cutlass and (nine in ten) a pistol; marines bayonet (one in seven a pistol); boys fists; the rest cutlass (two in three) or boarding pike (one in three), one in eight with a pistol. Blow, force before strength and skill, seconds between blows: cutlass edge 55, 1.6 s; pike point 75, 2.2 s, reach 2 (clumsy at arm's length); bayonet point 65, 2.0 s; fists blunt 25, 1.4 s. A pistol (point 150, once, within 3 cells, then dropped) uses `musketry`.
 - **Who strikes whom.** Chance to land a blow = 0.40 + 0.8 x (striker's `melee` x his condition - defender's `melee` x his), clamped 0.06 to 0.94, plus 0.15 for a defender who is running (who also guards at half skill). Condition = hands (`caps.grasp`) and legs (`caps.moving`) x consciousness x (1 - half his fatigue) x a fear factor (0.7 to 1.0 by will). Equal men hit 40% of the time; a master (0.9) against a landsman (0.1) 94%. A blow's force = weapon x (0.7 + 0.3 x grip) x a spread x (0.8 + 0.4 x skill). Every swing tires the striker (+0.006 fatigue) and the man parrying (+0.003), slows his next blow, and practises `melee`. Forces were set against `Body::strike` so a cutlass severs a limb on a few blows in a hundred and a thrust reaches an organ on about one in five.
-- **Will to fight (a stand-in, not a morale model).** `melee::will` = 0.2 + 0.55 bravery + 0.25 discipline - 0.09 x pain - 0.9 x blood lost - 0.2 x fatigue. Below 0.30 a man loses heart: he stops striking and walks off to the place farthest from the foe within 8 cells (cornered, he fights on); he rallies after at least 8 s once will is back above 0.40. Nothing else feeds it: not comrades falling, not the captain, not numbers, not gunfire (PSY-02, PSY-05, PSY-06). Boarders called home (`B` belayed) walk to the rail and strike only what is in reach on the way.
+- **Will to fight (a stand-in, not a morale model).** `melee::will` = 0.2 + 0.55 bravery + 0.25 discipline - 0.35 x fear x (1 - 0.6 discipline) (PSY-02) - 0.09 x pain - 0.9 x blood lost - 0.2 x fatigue. Below 0.30 a man loses heart: he stops striking and walks off to the place farthest from the foe within 8 cells (cornered, he fights on); he rallies after at least 8 s once will is back above 0.40. Nothing else feeds it: not comrades falling, not the captain, not numbers, not gunfire (PSY-02, PSY-05, PSY-06). Boarders called home (`B` belayed) walk to the rail and strike only what is in reach on the way.
 - **Staying where they fall.** Dead and senseless men are left on the deck at the cell they fell (the engine moves neither); fighters step over to the nearest living foe, and `Ship::assign` and the cutters leave engaged men alone. The log tells of each man who goes down or is killed, who broke and ran, and the worst wounds; lesser hits go to the ship's notes.
 - **Tests**: `tests/melee.rs` (a duel's outcome follows skill; each weapon makes its own wounds; the fallen lie where they fell; a frightened wounded man breaks and runs; a pistol is fired once; boarders fight on a fouled pair and are recalled under fire). Headless: `cargo run --release -- --scenario action --bench 900 --auto --alongside --board --log` (the `line` scenario, as asked, shows no melee in 300 s: the ships do not foul).
 - **Not yet**: surrender and quarter given, wounded men carried below or tended (the surgeon), the dead thrown over the side, fighting in the tops or on ladders and below decks as a deliberate action, weapons dropped or taken up from the fallen, armour and shields (none), muskets reloaded in the press.
@@ -315,7 +315,7 @@ How tachyon creatures attack (`Species::Attack`, `Life::attack`): a weapon is a 
 | CAP-08 | Orders only through the player's own controls | 19 s2 | ported | game | CAP-01 | AI sets `Orders` |
 | CAP-09 | Breaking off when beaten (hull, casualties, morale) | 19 s2 | partial | game | CAP-04, PSY-06 | `ai::hurt` without morale |
 | CAP-10 | Station keeping, line ahead | 19, 10 s5 | missing | game | CAP-04 | |
-| CAP-11 | Chase, stern chase, lightening ship | 10 s5 | missing | game | CAP-04 | |
+| CAP-11 | Chase, stern chase, lightening ship | 10 s5 | partial | game | CAP-04 | `Mission::Chase` (`ai::chasing`): a captain not much hurt (<0.35) chases a ship further than 700 m that is standing away from him at over 2 m/s (the part of her velocity along our line), keeping at it while she stands off at 0.5 m/s and until she is within 450 m, then Engage takes over. He crowds on all sail, steers for where she will be, but holds her 35 deg on the bow (`CHASE_YAW`) so the bow chasers (GUN-27) bear (dead ahead they do not), quarters inside 2200 m, fires at will inside 1500 m. `Contact` now carries her velocity. Test `tests/chase.rs`. Not yet: lightening ship, giving up a hopeless stern chase, using the weather gage |
 | CAP-12 | Cutting out, doubling, breaking the line | 19 s5, 10 s5 | missing | game | CAP-10 | |
 | CAP-13 | Captains with names, records, favourites | 19 s5 | missing | game | CRW-14 | |
 | SIG-01 | Code book of numbered signals | 17 s3, 19 s3 | ported | game | | `signals::BOOK` (12 flags and effects), `hoist_seconds`, `hold_seconds`, `Addressee`; hoisting, reading and obeying are SIG-02..09 |

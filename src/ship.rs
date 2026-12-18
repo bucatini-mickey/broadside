@@ -19,6 +19,11 @@ use tachyon::life::mind::{Goal, Routine, Task};
 use tachyon::prelude::*;
 use tachyon::sea::Sea;
 
+/// How far off the wind (radians) she lies hove to, about five points (SAIL-10).
+pub const HOVE_TO_ANGLE: f32 = 55.0 * PI / 180.0;
+/// The most canvas she carries hove to: the topsails alone (SAIL-10).
+pub const HOVE_TO_SAIL: f32 = 0.4;
+
 /// How often (seconds) she counts what her men have lost for good.
 const STOCK_EVERY: f32 = 4.0;
 
@@ -52,6 +57,9 @@ pub struct Orders {
     /// Boarders away: the quarter bill's party crosses to the ship we are
     /// fouled with (turned off again, those across are called home).
     pub boarders_away: bool,
+    /// Heave her to: the foretopsail laid aback against the main and her head held about five
+    /// points off the wind, so that she lies nearly still (SAIL-10).
+    pub heave_to: bool,
 }
 
 /// Something that happened aboard, for the log.
@@ -90,9 +98,13 @@ pub struct Ship {
     pub turnout_cool: f32,
     /// Seconds until the ship next counts what her men have lost for good (`take_stock`).
     pub stock_cool: f32,
+    /// The mark her gun captains were last told to lay on (GUN-15).
+    pub told: Option<usize>,
     rudder: f32,
     last_quarters: bool,
     last_watch: i32,
+    /// The tack she was on when hove to (+1: heading to starboard of the wind), while she is.
+    hove_side: Option<f32>,
 }
 
 /// What a ship's guns need to know about the mark: where she is, how she
@@ -131,7 +143,7 @@ impl Ship {
             crew_kinds,
             people: Vec::new(),
             guns,
-            orders: Orders { course: Some(heading), sail: 0.75, quarters: false, fire: Fire::Hold, target: None, cut_free: false, boarders_away: false },
+            orders: Orders { course: Some(heading), sail: 0.75, quarters: false, fire: Fire::Hold, target: None, cut_free: false, boarders_away: false, heave_to: false },
             set: 0.75,
             powder: 0,
             shot: 0,
@@ -142,9 +154,11 @@ impl Ship {
             rng,
             turnout_cool: 0.0,
             stock_cool: 0.0,
+            told: None,
             rudder: 0.0,
             last_quarters: false,
             last_watch: -1,
+            hove_side: None,
         };
         ship.powder = ship.guns.len() as u32 * 40;
         ship.shot = ship.guns.len() as u32 * 40;
@@ -152,7 +166,7 @@ impl Ship {
         let order = |p: &Person| match p.role {
             Role::Captain => 0,
             Role::Lieutenant | Role::Midshipman => 1,
-            Role::Helmsman => 2,
+            Role::Helmsman | Role::Master | Role::Boatswain | Role::Surgeon | Role::Cook | Role::Purser => 2,
             Role::GunCaptain | Role::Gunner => 3,
             Role::Topman => 4,
             Role::Marine => 5,
@@ -276,9 +290,33 @@ impl Ship {
                 Some(slot.crew.get(n).copied().unwrap_or(slot.crew.first().copied().unwrap_or(slot.pos)))
             }
             Role::Topman => ix(&l.topmen, k),
+            Role::Master => ix(&l.officers, k),
+            Role::Boatswain => ix(&l.topmen, k),
+            Role::Surgeon => self.room_post("cockpit", 0).or_else(|| ix(&l.waist, k)),
+            Role::Cook => self.room_post("galley", 0).or_else(|| ix(&l.waist, k)),
+            Role::Purser => self.room_post(if quarters { "cockpit" } else { "wardroom" }, 1).or_else(|| ix(&l.waist, k)),
             Role::Marine if quarters => ix(&l.marines, k),
             _ => ix(&l.waist, k),
         }
+    }
+
+    /// A standing place in a named room (the nearest the room's middle, the
+    /// `k`th of them), if she has the room and it has floor to stand on.
+    pub fn room_post(&self, name: &str, k: usize) -> Option<Pos> {
+        let r = self.layout.room(name)?;
+        let w = &self.craft.scene.world;
+        let (cx, cy) = ((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2);
+        let mut cells: Vec<Pos> = Vec::new();
+        for y in r.y0..=r.y1 {
+            for x in r.x0..=r.x1 {
+                let p = Pos::new(x, y, r.z);
+                if w.standable(p) {
+                    cells.push(p);
+                }
+            }
+        }
+        cells.sort_by_key(|p| (p.x - cx).abs() + (p.y - cy).abs());
+        cells.get(k % cells.len().max(1)).copied()
     }
 
     /// Send everyone to their places: stations at quarters; otherwise the
@@ -334,7 +372,7 @@ impl Ship {
     /// `people`; they walk there as the decks and ladders allow.
     pub fn send_cutters(&mut self, rail: Pos, n: usize) -> Vec<usize> {
         let rank = |r: Role| match r {
-            Role::BosunsMate => 0,
+            Role::BosunsMate | Role::Boatswain => 0,
             Role::Waister => 1,
             Role::Topman | Role::Carpenter => 2,
             Role::Marine => 3,
@@ -469,7 +507,9 @@ impl Ship {
             self.stock_cool = STOCK_EVERY;
             self.take_stock();
         }
-        self.steer(dt);
+        self.hear_orders(dt);
+        self.settle_nerves(dt);
+        self.steer(dt, wind);
         self.make_sail(dt, wind);
         if self.orders.quarters {
             self.drill(dt, mark);
@@ -478,11 +518,79 @@ impl Ship {
         fired
     }
 
+    /// A report of `loud` at sea-space (`x`, `y`) frightens her men within
+    /// [`crew::FEAR_RANGE`] of it, the braver the less (PSY-02). Distance is
+    /// taken to the near side of her, a quarter of her length from her middle.
+    pub fn hear_bang(&mut self, x: f32, y: f32, loud: f32) {
+        let d = ((self.craft.x - x).hypot(self.craft.y - y) - 0.25 * self.craft.length).max(0.0);
+        if d >= crew::FEAR_RANGE {
+            return;
+        }
+        for p in self.people.iter_mut().filter(|p| p.crossed.is_none()) {
+            p.fear = (p.fear + crew::fright(p, d, loud)).min(1.0);
+        }
+    }
+
+    /// Her people's fear. Their fear fades as the guns fall quiet.
+    fn settle_nerves(&mut self, dt: f32) {
+        for p in self.people.iter_mut() {
+            if p.fear > 0.0 {
+                p.fear = crew::fear_after(p, dt);
+            }
+        }
+    }
+
+    /// Her people's average fear (0..1), the ones still on their feet.
+    pub fn dread(&self) -> f32 {
+        let (mut sum, mut n) = (0.0, 0);
+        for p in self.people.iter().filter(|p| self.able(p)) {
+            sum += p.fear;
+            n += 1;
+        }
+        sum / n.max(1) as f32
+    }
+
+    /// A new mark named is heard by each gun captain in his own time (GUN-15):
+    /// six seconds and up to twenty-six more the less he knows his laying.
+    fn hear_orders(&mut self, dt: f32) {
+        if self.orders.target != self.told {
+            self.told = self.orders.target;
+            if self.told.is_some() {
+                for g in 0..self.guns.len() {
+                    let skill = self.gun_captain(g).map(|i| self.people[i].skill("gunlaying")).unwrap_or(0.0);
+                    self.guns[g].heed = drill::heed_time(skill);
+                }
+            }
+        }
+        for g in &mut self.guns {
+            g.heed = (g.heed - dt).max(0.0);
+        }
+    }
+
+    /// Who commands this gun now: its captain if he can still work, else the
+    /// lowest-numbered man of her crew who can (place in `people`).
+    pub fn gun_captain(&self, g: usize) -> Option<usize> {
+        (0..self.people.len())
+            .filter(|&i| self.people[i].gun.is_some_and(|(gg, _)| gg == g) && self.able(&self.people[i]))
+            .min_by_key(|&i| self.people[i].gun.map(|x| x.1).unwrap_or(99))
+    }
+
     /// The quartermaster steers the ordered course from the wheel.
-    fn steer(&mut self, dt: f32) {
+    fn steer(&mut self, dt: f32, wind: (f32, f32)) {
         let helm = self.layout.helm;
         let wheel = self.people.iter().find(|p| p.role == Role::Helmsman && self.able(p) && self.at_post(p, helm)).cloned();
-        let Some(course) = self.orders.course else {
+        // Hove to, the quartermaster keeps her head a set angle off the wind on
+        // the tack she was on; the foretopsail laid aback pushes it off and the
+        // helm brings it up again, so that she lies nearly still.
+        let course = if self.orders.heave_to {
+            let from_wind = wind.0.atan2(-wind.1) + PI;
+            let side = *self.hove_side.get_or_insert(if wrap(self.craft.heading - from_wind) >= 0.0 { 1.0 } else { -1.0 });
+            Some((from_wind + side * HOVE_TO_ANGLE).rem_euclid(TAU))
+        } else {
+            self.hove_side = None;
+            self.orders.course
+        };
+        let Some(course) = course else {
             self.craft.helm(self.rudder);
             return;
         };
@@ -514,7 +622,8 @@ impl Ship {
         let need = (self.class.max_crew as f32 * 0.18).max(4.0);
         // A full company sets her whole plan in about half a minute.
         let rate = (topwork / need).min(1.5) / 30.0;
-        let d = self.orders.sail - self.set;
+        let ordered = if self.orders.heave_to { self.orders.sail.min(HOVE_TO_SAIL) } else { self.orders.sail };
+        let d = ordered - self.set;
         self.set += d.clamp(-rate * dt * 1.5, rate * dt);
         let set = self.set;
         let (fwd, stb) = self.craft.axes();
@@ -531,12 +640,23 @@ impl Ship {
         // Fore-and-aft sails sheeted to the wind on the lee side.
         let rel = wrap(ay.atan2(ax) - (fwd.1.atan2(fwd.0)));
         let sheet = (rel.abs().min(PI) * 0.45).clamp(0.1, 1.3) * if rel > 0.0 { -1.0 } else { 1.0 };
+        let heave = self.orders.heave_to;
+        let backed = if self.class.rig() == crate::data::Rig::Cutter { "jib" } else { "fore" };
         for f in self.craft.foils.iter_mut().filter(|f| f.medium == tachyon::craft::Medium::Air) {
             f.set = set;
             if matches!(f.name.as_str(), "fore" | "main" | "mizzen") {
                 f.angle = square;
             } else {
                 f.angle = sheet;
+            }
+            // Hove to: the headsails and the spanker come in (a cutter keeps her main).
+            if heave && self.class.rig() != crate::data::Rig::Cutter && !matches!(f.name.as_str(), "fore" | "main" | "mizzen") {
+                f.set = 0.0;
+            }
+            // Hove to: the foretopsail (a cutter's jib) is laid aback against the rest.
+            if heave && f.name == backed {
+                f.angle = -f.angle;
+                f.set = set * 0.6;
             }
         }
     }
@@ -545,6 +665,8 @@ impl Ship {
     fn drill(&mut self, dt: f32, mark: Option<Mark>) {
         let place = self.craft.placement();
         for g in 0..self.guns.len() {
+            // Her captain has not yet understood which mark he was named: she keeps her lay (GUN-15).
+            let mark = if self.guns[g].heed > 0.0 { None } else { mark };
             if self.guns[g].disabled || self.guns[g].step >= READY {
                 // A ready gun is relaid if her mark has moved on.
                 if self.guns[g].step >= READY {
@@ -588,7 +710,7 @@ impl Ship {
                 let p = &self.people[who];
                 let (phys, fat) = self.physique(p);
                 let b = hull::battery(&self.class, &slot);
-                self.guns[g].needs = drill::step_time(step, p.skill(step.skill), fat, phys, b.ball_kg(), b.gun_kg(), crew.len(), own.is_some());
+                self.guns[g].needs = drill::step_time(step, p.skill(step.skill) * (1.0 - 0.5 * crew::flinch(p)), fat, phys, b.ball_kg(), b.gun_kg(), crew.len(), own.is_some());
                 self.guns[g].by = Some(who);
             }
             self.guns[g].done += dt;
@@ -682,7 +804,7 @@ impl Ship {
         if self.orders.fire == Fire::AtWill {
             let place = self.craft.placement();
             for g in 0..self.guns.len() {
-                if !self.guns[g].ready() || self.ripple.iter().any(|(r, _)| *r == g) {
+                if !self.guns[g].ready() || self.guns[g].heed > 0.0 || self.ripple.iter().any(|(r, _)| *r == g) {
                     continue;
                 }
                 let Some(m) = mark else { continue };

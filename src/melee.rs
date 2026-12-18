@@ -148,9 +148,10 @@ pub struct Fray {
 }
 
 /// His will to fight, 0..1: bravery and discipline, less pain, blood lost
-/// and fatigue. (See the module notes: this is the stand-in for morale.)
-pub fn will(bravery: f32, discipline: f32, c: &Creature) -> f32 {
-    let base = 0.2 + 0.55 * bravery + 0.25 * discipline;
+/// and fatigue, and the fear the guns have put in him (`crew::fright`, PSY-02).
+/// (See the module notes: this is the stand-in for morale.)
+pub fn will(bravery: f32, discipline: f32, fear: f32, c: &Creature) -> f32 {
+    let base = 0.2 + 0.55 * bravery + 0.25 * discipline - 0.35 * fear * (1.0 - 0.6 * discipline);
     let wounds = 0.09 * c.caps.pain.clamp(0.0, 8.0) + 0.9 * (1.0 - c.caps.blood).max(0.0);
     (base - wounds - 0.2 * c.needs.fatigue).clamp(0.0, 1.0)
 }
@@ -203,7 +204,7 @@ pub fn turn_out(ship: &mut Ship, lines: &mut Vec<String>) -> usize {
             continue;
         }
         let rank = match p.role {
-            Role::Topman | Role::Waister | Role::BosunsMate | Role::Carpenter => 0,
+            Role::Topman | Role::Waister | Role::BosunsMate | Role::Boatswain | Role::Carpenter => 0,
             Role::Gunner => 1,
             _ => continue,
         };
@@ -365,7 +366,7 @@ pub fn step(ship: &mut Ship, rng: &mut Rng, dt: f32, fleet: &[String], lines: &m
         let (w, cond) = {
             let per = &ship.people[p];
             let Some(c) = ship.craft.scene.life.get(id) else { continue };
-            let w = will(per.bravery, per.discipline, c);
+            let w = will(per.bravery, per.discipline, per.fear, c);
             (w, condition(c, w))
         };
         {
@@ -489,7 +490,7 @@ pub fn step(ship: &mut Ship, rng: &mut Rng, dt: f32, fleet: &[String], lines: &m
         }
         // Going to meet him?
         let role = ship.people[p].role;
-        let seeker = ship.people[p].fray.turned_out || matches!(role, Role::Marine | Role::Topman | Role::Waister | Role::BosunsMate | Role::Carpenter | Role::Lieutenant | Role::Midshipman | Role::Captain);
+        let seeker = ship.people[p].fray.turned_out || matches!(role, Role::Marine | Role::Topman | Role::Waister | Role::BosunsMate | Role::Boatswain | Role::Carpenter | Role::Lieutenant | Role::Midshipman | Role::Captain);
         if (seeker || ship.people[p].fray.provoked > 0.0) && dist <= SEEK && !player && !ship.people[p].fray.recalled && ship.people[p].fray.think <= 0.0 {
             ship.people[p].fray.think = 2.0;
             ship.people[p].fray.engaged = true;
@@ -557,7 +558,7 @@ fn state_of(ship: &Ship, p: usize) -> (f32, bool) {
     let per = &ship.people[p];
     match per.thing.and_then(|id| ship.craft.scene.life.get(id)) {
         Some(c) => {
-            let w = will(per.bravery, per.discipline, c);
+            let w = will(per.bravery, per.discipline, per.fear, c);
             (condition(c, w), per.fray.broken)
         }
         None => (1.0, false),
@@ -654,10 +655,19 @@ mod tests {
     fn will_falls_with_wounds_and_rises_with_bravery() {
         let whole = creature(1.0, 0.0, 0.1);
         let hurt = creature(0.8, 2.0, 0.1);
-        assert!(will(0.5, 0.5, &whole) > will(0.5, 0.5, &hurt));
-        assert!(will(0.9, 0.5, &whole) > will(0.2, 0.5, &whole));
-        assert!(will(0.5, 0.5, &hurt) < BREAK, "an ordinary man with two bad wounds loses heart");
-        assert!(will(0.9, 0.7, &hurt) > BREAK, "a brave steady one does not");
+        assert!(will(0.5, 0.5, 0.0, &whole) > will(0.5, 0.5, 0.0, &hurt));
+        assert!(will(0.9, 0.5, 0.0, &whole) > will(0.2, 0.5, 0.0, &whole));
+        assert!(will(0.5, 0.5, 0.0, &hurt) < BREAK, "an ordinary man with two bad wounds loses heart");
+        assert!(will(0.9, 0.7, 0.0, &hurt) > BREAK, "a brave steady one does not");
+    }
+
+    #[test]
+    fn fear_costs_will_and_the_steady_feel_it_less() {
+        let whole = creature(1.0, 0.0, 0.1);
+        assert!(will(0.5, 0.5, 0.8, &whole) < will(0.5, 0.5, 0.0, &whole));
+        let lost = will(0.5, 0.2, 0.8, &whole) - will(0.5, 0.2, 0.0, &whole);
+        let steady = will(0.5, 0.9, 0.8, &whole) - will(0.5, 0.9, 0.0, &whole);
+        assert!(lost < steady, "fear takes more from the undisciplined");
     }
 
     #[test]

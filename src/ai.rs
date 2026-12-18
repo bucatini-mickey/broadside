@@ -20,6 +20,8 @@ pub enum Mission {
     Engage(usize),
     /// Break off and run.
     Flee(usize),
+    /// She is running from us: crack on and hold her on the bow so the chasers bear (CAP-11).
+    Chase(usize),
     /// Close, foul and board a weaker or disabled ship.
     Board(usize),
     /// Boarders on deck: hold her steady and fight them off.
@@ -61,6 +63,7 @@ impl Captain {
             Mission::Cruise => "cruising",
             Mission::Engage(_) => "engaging",
             Mission::Flee(_) => "breaking off",
+            Mission::Chase(_) => "in chase",
             Mission::Board(_) => "closing to board",
             Mission::Repel => "repelling boarders",
             Mission::Struck => "struck",
@@ -75,6 +78,9 @@ pub struct Contact {
     pub id: usize,
     pub x: f32,
     pub y: f32,
+    /// Her velocity over the ground (m/s) (true, like her position: CAP-07).
+    pub vx: f32,
+    pub vy: f32,
     pub faction: u16,
     pub struck: bool,
     /// How hurt she is (`hurt`), and how many fighters she could send over.
@@ -141,6 +147,22 @@ pub fn command(cap: &mut Captain, ship: &mut Ship, others: &[Contact], sea: &Sea
             ship.orders.target = Some(id);
             ship.orders.fire = if range < 1200.0 && range > 60.0 { Fire::AtWill } else { Fire::Hold };
         }
+        Mission::Chase(id) => {
+            let Some(f) = foe_ship(id) else { return };
+            // Steer for where she will be when we get there, but hold her a few
+            // points on the bow, not dead ahead: the chasers will not bear on a
+            // mark dead ahead, and a yaw costs less speed than a broadside's turn.
+            let (dx, dy) = (f.x - ship.craft.x, f.y - ship.craft.y);
+            let range = dx.hypot(dy);
+            let ahead = (range / ship.craft.vx.hypot(ship.craft.vy).max(3.0)).min(120.0);
+            let (lx, ly) = (dx + f.vx * ahead, dy + f.vy * ahead);
+            let bearing = lx.atan2(-ly);
+            ship.orders.course = Some(sailable(bearing - cap.side * CHASE_YAW, ship, sea, wind));
+            ship.orders.sail = 1.0;
+            ship.orders.quarters = range < 2200.0;
+            ship.orders.target = Some(id);
+            ship.orders.fire = if range < 1500.0 { Fire::AtWill } else { Fire::Hold };
+        }
         Mission::Engage(id) => {
             let Some(f) = foe_ship(id) else { return };
             let (dx, dy) = (f.x - ship.craft.x, f.y - ship.craft.y);
@@ -165,6 +187,17 @@ pub fn command(cap: &mut Captain, ship: &mut Ship, others: &[Contact], sea: &Sea
         }
     }
 }
+
+/// How far off her head (radians) a chasing captain keeps his quarry, so that
+/// the bow chasers bear on her (CAP-11).
+pub const CHASE_YAW: f32 = 35.0 * PI / 180.0;
+/// She must be standing away from him at this speed (m/s) before he gives chase,
+/// and he keeps at it while she does so at [`CHASE_KEEP`], and until she is within
+/// [`CHASE_LEAVE`] m.
+pub const CHASE_RUNNING: f32 = 2.0;
+pub const CHASE_KEEP: f32 = 0.5;
+/// Inside this range he turns to fight her broadside to broadside.
+pub const CHASE_LEAVE: f32 = 450.0;
 
 /// Seconds the deck must be lost before even the boldest captain strikes.
 pub const LOST_SECS: f32 = 12.0;
@@ -202,11 +235,29 @@ fn decide(cap: &mut Captain, ship: &mut Ship, others: &[Contact], boarders: usiz
             } else if matches!(cap.mission, Mission::Board(id) if id == c.id) && r < 1500.0 && h < 0.5 && c.hurt > 0.3 {
                 // Keep at it once begun.
                 Mission::Board(c.id)
+            } else if chasing(cap.mission, ship, c, r, h) {
+                Mission::Chase(c.id)
             } else {
                 Mission::Engage(c.id)
             }
         }
     };
+}
+
+/// Is she running from us, so that we should give chase (CAP-11)? She must be
+/// further off than a few cables and standing away from us at a fair speed
+/// (the part of her velocity along the line from us to her), and we not much
+/// hurt; once begun he keeps at it while she is still standing away at all.
+fn chasing(was: Mission, ship: &Ship, c: &Contact, range: f32, hurt: f32) -> bool {
+    if range <= CHASE_LEAVE || hurt > 0.35 {
+        return false;
+    }
+    let running = c.vx * (c.x - ship.craft.x) / range + c.vy * (c.y - ship.craft.y) / range;
+    if matches!(was, Mission::Chase(id) if id == c.id) {
+        running > CHASE_KEEP
+    } else {
+        range > 700.0 && running > CHASE_RUNNING
+    }
 }
 
 /// The nearest course to `want` she can lay (nothing within 67 degrees of

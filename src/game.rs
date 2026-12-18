@@ -179,7 +179,7 @@ impl Game {
         self.time += SECS;
         self.sea.step(dt, self.wind);
         // Captains decide.
-        let contacts: Vec<Contact> = self.ships.iter().map(|s| Contact { id: s.id, x: s.craft.x, y: s.craft.y, faction: s.faction, struck: s.struck, hurt: ai::hurt(s), fighters: crate::crew::boarding_party(&s.people, &|i| s.able(&s.people[i]), 999).len() }).collect();
+        let contacts: Vec<Contact> = self.ships.iter().map(|s| Contact { id: s.id, x: s.craft.x, y: s.craft.y, vx: s.craft.vx, vy: s.craft.vy, faction: s.faction, struck: s.struck, hurt: ai::hurt(s), fighters: crate::crew::boarding_party(&s.people, &|i| s.able(&s.people[i]), 999).len() }).collect();
         for i in 0..self.ships.len() {
             if let Some(cap) = self.captains[i].as_mut() {
                 ai::command(cap, &mut self.ships[i], &contacts, &self.sea, self.wind, dt);
@@ -192,6 +192,12 @@ impl Game {
             for s in fired {
                 self.marks.push(Mark2 { at: s.pos, ch: '*', fg: Rgb(255, 214, 120), ttl: 1.0 });
                 self.smoke.push((Murk { x: s.pos[0], y: s.pos[1], radius: 10.0, top: 20.0, visibility: 40.0 }, 90.0));
+                // Every other ship within earshot hears the gun (PSY-02); her own people are used to her.
+                for j in 0..self.ships.len() {
+                    if j != i {
+                        self.ships[j].hear_bang(s.pos[0], s.pos[1], 1.0);
+                    }
+                }
                 self.shots.fire(s);
             }
         }
@@ -236,6 +242,7 @@ impl Game {
                 ShotEvent::Struck { body, cell, energy, through, .. } => {
                     struck[*body] += 1;
                     let at = self.ships[*body].craft.placement().cell_to_world(*cell);
+                    self.ships[*body].hear_bang(at[0], at[1], 1.5);
                     self.marks.push(Mark2 { at, ch: '#', fg: Rgb(255, 150, 60), ttl: 3.0 });
                     // Splinters: a ball through oak throws a spray of jagged
                     // wood inboard, which did more killing than the shot.
@@ -268,7 +275,12 @@ impl Game {
                         _ => {}
                     }
                 }
-                ShotEvent::Splash { at, .. } => self.marks.push(Mark2 { at: *at, ch: 'o', fg: Rgb(225, 240, 250), ttl: 3.0 }),
+                ShotEvent::Splash { at, .. } => {
+                    for s in self.ships.iter_mut() {
+                        s.hear_bang(at[0], at[1], 0.5);
+                    }
+                    self.marks.push(Mark2 { at: *at, ch: 'o', fg: Rgb(225, 240, 250), ttl: 3.0 });
+                }
                 ShotEvent::Ricochet { at, .. } => self.marks.push(Mark2 { at: *at, ch: '^', fg: Rgb(225, 240, 250), ttl: 2.0 }),
                 _ => {}
             }

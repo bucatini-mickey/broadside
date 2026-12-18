@@ -93,12 +93,15 @@ pub struct GunState {
     pub disabled: bool,
     /// Why she is waiting, for the orders panel.
     pub waiting: &'static str,
+    /// Seconds before her captain has understood the mark he was named (GUN-15):
+    /// until then she keeps what she was laid on and does not fire at the new one.
+    pub heed: f32,
 }
 
 impl Default for GunState {
     fn default() -> Self {
         // Guns are kept loaded at sea; she needs running out, priming and laying.
-        GunState { step: 6, done: 0.0, needs: 0.0, by: None, train: 0.0, elevation: 0.0, judged: 0.0, fired: 0, disabled: false, waiting: "" }
+        GunState { step: 6, done: 0.0, needs: 0.0, by: None, train: 0.0, elevation: 0.0, judged: 0.0, fired: 0, disabled: false, waiting: "", heed: 0.0 }
     }
 }
 
@@ -136,6 +139,17 @@ impl GunState {
             format!("{} ({:.0}%)", s.label, 100.0 * self.done / self.needs.max(0.1))
         }
     }
+}
+
+/// A gun captain told to lay on a new mark takes a moment to find her and
+/// understand which: six seconds at the least, and up to twenty-six more the
+/// less he knows his trade (`docs/legacy/16` s5).
+pub const HEED_BASE: f32 = 6.0;
+pub const HEED_SPAN: f32 = 26.0;
+
+/// Seconds a gun captain of this `gunlaying` skill (0..1) takes to comprehend a new mark.
+pub fn heed_time(skill: f32) -> f32 {
+    HEED_BASE + HEED_SPAN * (1.0 - skill.clamp(0.0, 1.0))
 }
 
 /// Largest training either way of the beam, and the elevation limits.

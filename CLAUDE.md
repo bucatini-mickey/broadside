@@ -18,11 +18,11 @@ Scenarios: action (brig v brig), frigates, odds (sloop v brig + cutter), line (7
 src/data.rs    ship classes from data/ships/*.yaml (flat YAML subset, no library)
 src/hull.rs    a class -> her grid: hull narrowing to the keel, planked levels (hold, orlop, gundecks, weather deck),
                gunports, hatches with ladders, masts, wheel, capstan, bowsprit, lanterns, stores; rooms (cabin, wardroom, cockpit, galley, sick berth); stations; sails and rudder
-src/crew.rs    her company: generated names (tachyon::lang), backgrounds, 15 skills, quarter-bill roles; men aboard as creatures; messes, friends, grudges (Ties); what a man has lost for good (Losses)
-src/drill.rs   the nine-step gun drill (legacy rules: time from skill, fatigue, physique, ball and gun weight, hands); training arcs, wider for bow and stern chasers
+src/crew.rs    her company: generated names (tachyon::lang), backgrounds, 15 skills, quarter-bill roles; men aboard as creatures; messes, friends, grudges (Ties); what a man has lost for good (Losses); warrant officers (appoint); fear from gunfire (fright)
+src/drill.rs   the nine-step gun drill (legacy rules: time from skill, fatigue, physique, ball and gun weight, hands); training arcs, wider for bow and stern chasers; time for a gun captain to understand a new mark (heed)
 src/melee.rs   hand-to-hand: cutlass, pike, pistol; skill, fatigue, will to fight; real wounds; the fallen stay (docs/MECHANICS.md)
-src/ship.rs    orders (course, sail, quarters, fire, mark); quartermaster steers; topmen set sail; drill; laying; firing
-src/ai.rs      captains from their own person: skill, wit, dash, caution; missions; same orders as the player; board / repel / strike
+src/ship.rs    orders (course, sail, quarters, fire, mark, heave to); quartermaster steers; topmen set sail; drill; laying; firing; frightened by gunfire
+src/ai.rs      captains from their own person: skill, wit, dash, caution; missions; same orders as the player; chase / board / repel / strike
 src/game.rs    the sea, ships, shot; splinters and shot wounds into bodies; dismounted guns; log; scenarios
 src/glass.rs   the glass (t) and the eye (T): first-person view held relative to her head, tilt, reticle, TAB holds a ship;
                bearings in points, aspect, range in cables; "a brig, hull up, bearing NNE, about 150 m" (tachyon::sight)

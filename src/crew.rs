@@ -33,6 +33,12 @@ pub enum Role {
     Marine,
     Boy,
     Waister,
+    /// The warranted and standing officers (CRW-09): the master, boatswain, surgeon, purser and cook.
+    Master,
+    Boatswain,
+    Surgeon,
+    Purser,
+    Cook,
 }
 
 impl Role {
@@ -50,6 +56,11 @@ impl Role {
             Role::Marine => "Marine",
             Role::Boy => "Ship's Boy",
             Role::Waister => "Waister",
+            Role::Master => "Master",
+            Role::Boatswain => "Boatswain",
+            Role::Surgeon => "Surgeon",
+            Role::Purser => "Purser",
+            Role::Cook => "Cook",
         }
     }
 
@@ -63,6 +74,10 @@ impl Role {
             Role::Marine => 'x',
             Role::BosunsMate | Role::Carpenter => 'b',
             Role::Boy => ',',
+            Role::Master | Role::Purser => '&',
+            Role::Boatswain => 'b',
+            Role::Surgeon => '+',
+            Role::Cook => 'c',
             _ => 'o',
         }
     }
@@ -79,6 +94,10 @@ impl Role {
             Role::BosunsMate | Role::Carpenter => Rgb(200, 170, 120),
             Role::Boy => Rgb(220, 220, 180),
             Role::Waister => Rgb(190, 186, 176),
+            Role::Master | Role::Purser => Rgb(120, 170, 255),
+            Role::Boatswain => Rgb(200, 170, 120),
+            Role::Surgeon => Rgb(230, 120, 150),
+            Role::Cook => Rgb(230, 190, 120),
         }
     }
 }
@@ -148,6 +167,8 @@ pub struct Person {
     pub ties: Ties,
     /// What he has lost for good: hands, feet, eyes (`Losses`).
     pub lost: Losses,
+    /// How afraid he is now, 0..1: raised by gunfire near him, scaled by his bravery, fading with time (`frighten`).
+    pub fear: f32,
 }
 
 /// The other six traits of legacy `11` (0..1, 0.5 is the common run of men).
@@ -471,7 +492,7 @@ fn person(culture: &Culture, bg: &Background, rng: &mut Rng) -> Person {
     // company (and every scenario's dice) is unchanged by them.
     let seed = given.bytes().fold(17u64, |h, b| h.wrapping_mul(131).wrapping_add(b as u64)) ^ family.bytes().fold(5u64, |h, b| h.wrapping_mul(257).wrapping_add(b as u64)) ^ ((age as u64) << 32);
     let mut own = Rng::new(seed);
-    let mut t = |r: &mut Rng| (0.5 + 0.18 * gauss(r)).clamp(0.02, 0.98);
+    let t = |r: &mut Rng| (0.5 + 0.18 * gauss(r)).clamp(0.02, 0.98);
     let traits = Traits { sociability: t(&mut own), temper: t(&mut own), ambition: t(&mut own), honesty: t(&mut own), optimism: t(&mut own), resilience: t(&mut own) };
     let cause = match bg.key {
         "pressed_landsman" | "quota_man" => Cause::Pressed,
@@ -513,6 +534,7 @@ fn person(culture: &Culture, bg: &Background, rng: &mut Rng) -> Person {
         fray: Fray::default(),
         ties: Ties::default(),
         lost: Losses::default(),
+        fear: 0.0,
     };
     me.nickname = nickname(&me);
     me
@@ -560,6 +582,8 @@ pub fn company(culture: &Culture, n: usize, guns: usize, crew_per_gun: &[usize],
         v.truncate(k);
         v
     };
+    // The warrant officers are appointed first, from the waisters, so that the guns and tops take the rest.
+    appoint(&mut people);
     for i in best(&people, "helm", 2) {
         people[i].role = Role::Helmsman;
     }
@@ -589,11 +613,46 @@ pub fn company(culture: &Culture, n: usize, guns: usize, crew_per_gun: &[usize],
     people
 }
 
+/// The warranted and standing officers a ship of `n` men carries (CRW-09): a
+/// surgeon and a cook from fifty hands, a master and a boatswain from a
+/// hundred, a purser from two hundred and fifty. Each is the likeliest of the
+/// waisters left (so the guns and tops are manned first) and, being warranted,
+/// is trained for his trade: his skill is raised to a professional's, a little
+/// more for the years he has been at sea. No dice are thrown here.
+pub fn appoint(people: &mut [Person]) {
+    let n = people.len();
+    let mut posts: Vec<(Role, usize, &dyn Fn(&Person) -> f32, &[(&str, f32)])> = Vec::new();
+    let navigator = |p: &Person| p.skill("seamanship") + 2.0 * p.skill("navigation");
+    let rigger = |p: &Person| p.skill("seamanship") + p.skill("rigging") + p.skill("topwork");
+    let learned = |p: &Person| -((p.age as f32) - 35.0).abs();
+    let honest = |p: &Person| p.traits.honesty + 0.3 * p.discipline;
+    let oldest = |p: &Person| p.age as f32 - 20.0 * p.skill("melee");
+    posts.push((Role::Surgeon, 50, &learned, &[("medicine", 0.55), ("leadership", 0.3)]));
+    posts.push((Role::Cook, 50, &oldest, &[("cooking", 0.5)]));
+    posts.push((Role::Master, 100, &navigator, &[("navigation", 0.62), ("seamanship", 0.55), ("leadership", 0.35)]));
+    posts.push((Role::Boatswain, 100, &rigger, &[("seamanship", 0.65), ("rigging", 0.65), ("topwork", 0.5), ("leadership", 0.35)]));
+    posts.push((Role::Purser, 250, &honest, &[("leadership", 0.3)]));
+    for (role, from, score, skills) in posts {
+        if n < from {
+            continue;
+        }
+        let pick = (0..n).filter(|&i| people[i].role == Role::Waister).max_by(|&a, &b| score(&people[a]).total_cmp(&score(&people[b])));
+        let Some(i) = pick else { continue };
+        let p = &mut people[i];
+        p.role = role;
+        let sea = ((p.years_at_sea as f32 / 5.0).sqrt().min(1.6) / 1.6).clamp(0.0, 1.0);
+        for (k, level) in skills {
+            let at = skill_index(k);
+            p.skills[at] = p.skills[at].max((level * (0.8 + 0.2 * sea)).min(0.98));
+        }
+    }
+}
+
 /// Register the trade kinds in a ship's things (one per role, so each reads
 /// by its own glyph), and return a lookup.
 pub fn kinds(things: &mut Things) -> Vec<(Role, KindId)> {
     let roles = [
-        Role::Captain, Role::Lieutenant, Role::Midshipman, Role::GunCaptain, Role::Gunner, Role::Topman, Role::Helmsman, Role::BosunsMate, Role::Carpenter, Role::Marine, Role::Boy, Role::Waister,
+        Role::Captain, Role::Lieutenant, Role::Midshipman, Role::GunCaptain, Role::Gunner, Role::Topman, Role::Helmsman, Role::BosunsMate, Role::Carpenter, Role::Marine, Role::Boy, Role::Waister, Role::Master, Role::Boatswain, Role::Surgeon, Role::Purser, Role::Cook,
     ];
     roles.iter().map(|&r| (r, things.add_kind(ThingKind::new(r.name(), r.glyph(), r.colour(), Layer::Creature)))).collect()
 }
@@ -611,7 +670,7 @@ pub fn boarding_party(people: &[Person], fit: &dyn Fn(usize) -> bool, n: usize) 
         }
         let bonus = match p.role {
             Role::Marine => 1.0,
-            Role::Gunner | Role::Topman | Role::Waister | Role::BosunsMate | Role::Carpenter => 0.0,
+            Role::Gunner | Role::Topman | Role::Waister | Role::BosunsMate | Role::Boatswain | Role::Carpenter => 0.0,
             _ => continue,
         };
         let score = bonus + 0.6 * p.skill("melee") + 0.2 * p.bravery + 0.1 * p.discipline + 0.1 * p.skill("musketry");
@@ -635,6 +694,33 @@ pub fn embark(scene: &mut Scene, kinds: &[(Role, KindId)], p: &mut Person, at: P
     scene.life.add(id, sp, control, faction);
     p.thing = Some(id);
     id
+}
+
+/// Gunfire frightens men within this many metres (`docs/legacy/11`, fear).
+pub const FEAR_RANGE: f32 = 400.0;
+/// The fear one unit of noise puts into a man of bravery 0 at point-blank.
+pub const FEAR_PER_BANG: f32 = 0.05;
+
+/// How much a report of `loud` (1 = a gun, a ball striking home 1.5, a ball
+/// in the sea 0.5) at `dist` metres frightens this man: nothing beyond
+/// [`FEAR_RANGE`], more the nearer it is, and less the braver he is.
+pub fn fright(p: &Person, dist: f32, loud: f32) -> f32 {
+    if dist >= FEAR_RANGE {
+        return 0.0;
+    }
+    FEAR_PER_BANG * loud * (1.0 - dist / FEAR_RANGE) * (1.2 - p.bravery)
+}
+
+/// Fear fades by itself, by a fraction each second: the quicker the steadier
+/// the man (a loose man holds it for about a minute, a steady one half that).
+pub fn fear_after(p: &Person, dt: f32) -> f32 {
+    let f = p.fear * (-(0.015 + 0.017 * p.discipline) * dt).exp();
+    if f < 0.002 { 0.0 } else { f }
+}
+
+/// How much fear slows and spoils a man's work, 0..1 (the steady shrug it off).
+pub fn flinch(p: &Person) -> f32 {
+    (p.fear * (1.0 - 0.6 * p.discipline)).clamp(0.0, 1.0)
 }
 
 /// Practice teaches (`docs/legacy/02` s3): a man's skill creeps up the more he

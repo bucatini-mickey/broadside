@@ -214,6 +214,10 @@ impl App {
                 you.orders.cut_free = !you.orders.cut_free;
                 ui.message = if you.orders.cut_free { "Cut us free: hands to the rails (if we are fouled).".into() } else { "Belay cutting.".into() };
             }
+            Key::Char('H') => {
+                you.orders.heave_to = !you.orders.heave_to;
+                ui.message = if you.orders.heave_to { "Heave to: the foretopsail aback, her head held off the wind.".into() } else { "Fill the foretopsail: under way again.".into() };
+            }
             Key::Char('w') => you.orders.sail = (you.orders.sail + 0.25).min(1.0),
             Key::Char('s') => you.orders.sail = (you.orders.sail - 0.25).max(0.0),
             Key::Char('b') => you.orders.quarters = !you.orders.quarters,
