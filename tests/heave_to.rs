@@ -67,3 +67,31 @@ fn the_fore_sail_is_laid_aback_against_the_rest() {
     assert!(fore.1 * main.1 < 0.0, "fore {:.2} and main {:.2} are braced opposite ways", fore.1, main.1);
     assert!(foils.iter().filter(|f| f.0 == "jib" || f.0 == "spanker").all(|f| f.2 == 0.0), "headsails and spanker are in");
 }
+
+#[test]
+fn a_cutter_and_a_gunboat_hove_to_spill_their_mains_slow_down_and_lie_off_the_wind() {
+    // Once the helm bug was fixed (tests/helm.rs) they sailed, so they can be hove to: the jib laid aback,
+    // the main let fly. They lose most of their way, and head up to the wind's quarter, then fall off as
+    // the helm loses way (as the brigs and sloops do; not tuned).
+    for key in ["cutter_8", "gunboat_24"] {
+        for side in [1.0f32, -1.0] {
+            let i = data::load_all().iter().position(|c| c.key == key).unwrap();
+            let mut g = Game::new(Scenario::FreeSailing(i), 4);
+            let from = g.wind.0.atan2(-g.wind.1) + PI;
+            let course = (from + side * 100f32.to_radians()).rem_euclid(TAU);
+            g.ships[0].craft.heading = course;
+            g.ships[0].orders.course = Some(course);
+            g.ships[0].orders.sail = 1.0;
+            run(&mut g, 180.0);
+            let before = speed(&g);
+            assert!(before > 3.0, "{key}: under way at {before:.1} m/s");
+            g.ships[0].orders.heave_to = true;
+            run(&mut g, 120.0);
+            let rel = wrap(g.ships[0].craft.heading - from) * side;
+            assert!(speed(&g) < 0.6 * before, "{key} tack {side}: {:.2} m/s hove to, was {before:.2}", speed(&g));
+            assert!(rel > 40f32.to_radians() && rel < 125f32.to_radians(), "{key} tack {side}: head {:.0} deg off the wind", rel.to_degrees());
+            let main = g.ships[0].craft.foils.iter().find(|f| f.name == "mainsail").unwrap();
+            assert!(main.set < 0.2 * g.ships[0].set.max(0.1) + 0.06, "{key}: her main is let fly ({:.2} set)", main.set);
+        }
+    }
+}

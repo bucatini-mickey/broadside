@@ -25,6 +25,8 @@ use tachyon::sea::Sea;
 pub const HOVE_TO_ANGLE: f32 = 55.0 * PI / 180.0;
 /// The most canvas she carries hove to: the topsails alone (SAIL-10).
 pub const HOVE_TO_SAIL: f32 = 0.4;
+/// The share of her mainsail a cutter keeps drawing hove to: it is let fly, luffing (SAIL-10).
+pub const HOVE_TO_MAIN: f32 = 0.15;
 
 /// How often (seconds) she counts what her men have lost for good.
 const STOCK_EVERY: f32 = 4.0;
@@ -800,6 +802,10 @@ impl Ship {
             if heave && f.name == backed {
                 f.angle = -f.angle;
                 f.set = set * 0.6;
+            }
+            // Hove to, a cutter spills her main (it lies luffing, drawing little) and lies to the backed jib.
+            if heave && self.class.rig() == crate::data::Rig::Cutter && f.name == "mainsail" {
+                f.set = set * HOVE_TO_MAIN;
             }
         }
     }
