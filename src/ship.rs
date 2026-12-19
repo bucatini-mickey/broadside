@@ -10,6 +10,7 @@
 use crate::crew::{self, Person, Role};
 use crate::data::ShipClass;
 use crate::drill::{self, GunState, Store, DRILL, READY};
+use crate::fall::{self, Splash};
 use crate::hull::{self, GunSlot, Kinds, Layout};
 use crate::signals::{self, Flying, Hoisting, Reading, Request};
 use std::f32::consts::{PI, TAU};
@@ -113,11 +114,26 @@ pub struct Ship {
     pub made_out: Vec<(usize, u8)>,
     /// Hoists she has made, to tell one from the next.
     pub hoists: u32,
+    /// How her guns reckon the range of the mark they are laid on, and the splashes of the
+    /// last volley that her spotter has yet to call (GUN-20, SGT-18).
+    pub judging: Option<Judging>,
+    pub spotted: Vec<Splash>,
     rudder: f32,
     last_quarters: bool,
     last_watch: i32,
     /// The tack she was on when hove to (+1: heading to starboard of the wind), while she is.
     hove_side: Option<f32>,
+}
+
+/// How a ship's guns reckon the range to the mark they are laid on (GUN-20): out by a lasting
+/// fraction of it (`bias`, + long) until the fall of shot has been seen and called, then walked
+/// onto her. It starts afresh with each new mark.
+#[derive(Clone, Copy, Debug)]
+pub struct Judging {
+    pub target: usize,
+    pub bias: f32,
+    /// Volleys called since it was first reckoned.
+    pub corrections: u32,
 }
 
 /// What a ship's guns need to know about the mark: where she is, how she
@@ -174,6 +190,8 @@ impl Ship {
             reading: Vec::new(),
             made_out: Vec::new(),
             hoists: 0,
+            judging: None,
+            spotted: Vec::new(),
             rudder: 0.0,
             last_quarters: false,
             last_watch: -1,
@@ -857,7 +875,10 @@ impl Ship {
     fn lay(&mut self, g: usize, place: &tachyon::ballistics::Placement, mark: Option<Mark>, who: usize) {
         let slot = self.layout.guns[g].clone();
         let arc = slot.arc;
-        let b = hull::battery(&self.class, &slot);
+        let (ball_kg, muzzle_speed) = {
+            let b = hull::battery(&self.class, &slot);
+            (b.ball_kg(), b.muzzle_speed())
+        };
         let Some(m) = mark else {
             self.guns[g].train = 0.0;
             self.guns[g].elevation = 0.01;
@@ -878,12 +899,15 @@ impl Ship {
             return;
         }
         let skill = self.people[who].skill("gunlaying");
-        let err = (self.rng.f32() + self.rng.f32() - 1.0) * 0.25 * (1.0 - skill);
+        // The battery's reckoning of this mark's range is out by a lasting amount until the fall of
+        // shot has corrected it (GUN-20), and each gun captain's own eye adds a little of his own.
+        let bias = self.range_bias(self.orders.target, 0.25 * (1.0 - self.gunnery_skill()));
+        let err = bias + (self.rng.f32() + self.rng.f32() - 1.0) * 0.35 * 0.25 * (1.0 - skill);
         let judged = range * (1.0 + err);
         let muzzle_z = place.to_world([slot.port.x as f32 + 0.5, slot.port.y as f32 + 0.5, slot.port.z as f32 + 0.7])[2];
-        let e = elevation_for(b.ball_kg(), b.muzzle_speed(), judged, muzzle_z - (m.z + 1.0)).unwrap_or(drill::MAX_ELEV);
+        let e = elevation_for(ball_kg, muzzle_speed, judged, muzzle_z - (m.z + 1.0)).unwrap_or(drill::MAX_ELEV);
         // Lead her a little for her motion across the line of fire.
-        let tof = judged / (b.muzzle_speed() * 0.8);
+        let tof = judged / (muzzle_speed * 0.8);
         let lead = {
             let (fwd, _) = self.craft.axes();
             let along = (m.vx - self.craft.vx) * fwd.0 + (m.vy - self.craft.vy) * fwd.1;
@@ -918,7 +942,8 @@ impl Ship {
                 let Some(m) = mark else { continue };
                 let (train, range) = self.bearing_to(g, &place, m);
                 // He fires as she comes level on the roll, his mark in the arc.
-                if self.layout.guns[g].arc.contains(train) && range < 1800.0 && self.craft.roll.abs() < 0.035 {
+                let skill = self.gun_captain(g).map(|i| self.people[i].skill("gunlaying")).unwrap_or(0.0);
+                if self.layout.guns[g].arc.contains(train) && range < 1800.0 && self.craft.roll.abs() < drill::roll_window(skill) {
                     self.ripple.push((g, self.rng.f32() * 0.5));
                 }
             }
@@ -938,19 +963,33 @@ impl Ship {
         }
     }
 
-    /// One gun goes off.
-    fn discharge(&mut self, g: usize) -> Shot {
-        let place = self.craft.placement();
-        let slot: GunSlot = self.layout.guns[g].clone();
-        let b = hull::battery(&self.class, &slot);
+    /// The ball a gun would send if fired now, laid at `train` and `elevation` (radians), from
+    /// where she is and moving as she moves: a round shot in sea space, owned by her. `level` takes
+    /// her upright on an even keel instead of as she is rolling and pitching, the instant the gun
+    /// captain waits for when he fires on the roll (the preview, GUN-19).
+    pub fn ball_for(&self, g: usize, train: f32, elevation: f32, level: bool) -> Shot {
+        let mut place = self.craft.placement();
+        if level {
+            place = tachyon::ballistics::Placement::pose(place.t, place.pivot, self.craft.heading, 0.0, 0.0);
+        }
+        let slot = &self.layout.guns[g];
+        let b = hull::battery(&self.class, slot);
         let side = slot.side as f32;
-        let (t, e) = (self.guns[g].train, self.guns[g].elevation);
-        let jit = |r: &mut Rng| (r.f32() - 0.5) * 0.01;
-        let (t, e) = (t + jit(&mut self.rng), e + jit(&mut self.rng));
+        let (t, e) = (train, elevation);
         let local = [side * e.cos() * t.cos(), -e.cos() * t.sin(), e.sin()];
         let d = place.dir_to_world(local);
         let muzzle = place.to_world([slot.port.x as f32 + 0.5 + side * 1.2, slot.port.y as f32 + 0.5, slot.port.z as f32 + 0.7]);
         let v = b.muzzle_speed();
+        Shot::ball(b.ball_kg(), muzzle, [self.craft.vx + d[0] * v, self.craft.vy + d[1] * v, d[2] * v]).from(self.id)
+    }
+
+    /// One gun goes off.
+    fn discharge(&mut self, g: usize) -> Shot {
+        let slot: GunSlot = self.layout.guns[g].clone();
+        let (t, e) = (self.guns[g].train, self.guns[g].elevation);
+        let jit = |r: &mut Rng| (r.f32() - 0.5) * 0.01;
+        let (t, e) = (t + jit(&mut self.rng), e + jit(&mut self.rng));
+        let ball = self.ball_for(g, t, e, false);
         // Smoke in her own grid at the port, drifting on the wind she feels.
         if let Some(smoke) = self.craft.scene.world.mats.find("smoke") {
             self.craft.scene.world.add_gas(slot.port, smoke, 230);
@@ -964,7 +1003,75 @@ impl Ship {
                 }
             }
         }
-        Shot::ball(b.ball_kg(), muzzle, [self.craft.vx + d[0] * v, self.craft.vy + d[1] * v, d[2] * v]).from(self.id)
+        ball
+    }
+
+    /// The mean `gunlaying` of her gun captains still on their feet: how well the battery judges.
+    pub fn gunnery_skill(&self) -> f32 {
+        let caps: Vec<f32> = self.people.iter().filter(|p| p.role == Role::GunCaptain && self.able(p)).map(|p| p.skill("gunlaying")).collect();
+        if caps.is_empty() { 0.3 } else { caps.iter().sum::<f32>() / caps.len() as f32 }
+    }
+
+    /// How far out (a fraction of the range, + long) the battery's reckoning of the range to `target`
+    /// is. It is drawn once for each new mark, from how well the battery judges (`spread`: a quarter
+    /// at the worst), and kept until the fall of shot corrects it (GUN-20).
+    fn range_bias(&mut self, target: Option<usize>, spread: f32) -> f32 {
+        let Some(t) = target else { return 0.0 };
+        if self.judging.map(|j| j.target) != Some(t) {
+            let bias = (self.rng.f32() + self.rng.f32() - 1.0) * 0.65 * spread;
+            self.judging = Some(Judging { target: t, bias, corrections: 0 });
+        }
+        self.judging.map(|j| j.bias).unwrap_or(0.0)
+    }
+
+    /// The spotter calls the fall of the last volley once its balls have splashed (GUN-20, SGT-18):
+    /// how far over or short of her, and how far to either side. What he says is as good as his
+    /// eye (her best lookout). The guns walk their fire onto her by it. Returns his call.
+    pub fn call_fall(&mut self, now: f64) -> Option<String> {
+        self.spotted.retain(|s| now - s.when < 12.0);
+        let first = *self.spotted.first()?;
+        if now - first.when < fall::CALL_AFTER {
+            return None;
+        }
+        let (volley, rest): (Vec<Splash>, Vec<Splash>) = self.spotted.drain(..).partition(|s| s.target == first.target && s.when - first.when < 2.0 * fall::CALL_AFTER);
+        self.spotted = rest;
+        let n = volley.len();
+        let (along, across, range) = volley.iter().fold((0.0, 0.0, 0.0), |a, s| (a.0 + s.along / n as f32, a.1 + s.across / n as f32, a.2 + s.range / n as f32));
+        let jitter = self.rng.f32() + self.rng.f32() - 1.0;
+        let blur = fall::blur(self.best_lookout(), jitter);
+        let (along, across) = (along * blur, across * blur);
+        // The gun captains take heed of what he calls and bring her on, a part of it at a time (the better
+        // they are, the more), for one volley is never the whole truth.
+        let k = 0.25 + 0.35 * self.gunnery_skill();
+        if let (Some(j), Some(t)) = (self.judging.as_mut(), first.target) {
+            if j.target == t {
+                j.bias = (j.bias - k * along / range.max(100.0)).clamp(-0.3, 0.3);
+                j.corrections += 1;
+            }
+        }
+        Some(fall::call(along, across, n))
+    }
+
+    /// The gun that can be laid on `mark` and is loaded, ready and laid on her (her captain has
+    /// understood which mark, and she is trained within a few degrees of her), the nearest to bearing:
+    /// the one the gun captain would answer for when asked where his shot would go.
+    pub fn gun_to_bear(&self, mark: Mark) -> Option<usize> {
+        let place = self.craft.placement();
+        (0..self.guns.len())
+            .filter(|&g| self.guns[g].ready() && self.guns[g].heed <= 0.0 && self.guns[g].judged > 0.0)
+            .filter_map(|g| {
+                let (train, _) = self.bearing_to(g, &place, mark);
+                (self.layout.guns[g].arc.contains(train) && (train - self.guns[g].train).abs() < 0.12).then_some((g, train.abs()))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|x| x.0)
+    }
+
+    /// "Starboard No. 3": a gun by her side and her place in the battery on it, bow to stern.
+    pub fn gun_name(&self, g: usize) -> String {
+        let side = self.layout.guns[g].side;
+        let n = (0..=g).filter(|&k| self.layout.guns[k].side == side).count();
+        format!("{} No. {n}", if side > 0 { "Starboard" } else { "Larboard" })
     }
 
     /// A hand to steer her for the player: the course as ordered, nudged.

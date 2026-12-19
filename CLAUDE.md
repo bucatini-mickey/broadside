@@ -21,14 +21,15 @@ src/hull.rs    a class -> her grid: hull narrowing to the keel, planked levels (
                gunports, hatches with ladders, masts, wheel, capstan, bowsprit, lanterns, stores; rooms (cabin, wardroom, cockpit, galley, sick berth); stations; sails and rudder
 src/crew.rs    her company: generated names (tachyon::lang), backgrounds, 15 skills, quarter-bill roles; men aboard as creatures; messes, friends, grudges (Ties); what a man has lost for good (Losses); warrant officers (appoint); fear from gunfire (fright)
 src/drill.rs   the nine-step gun drill (legacy rules: time from skill, fatigue, physique, ball and gun weight, hands); training arcs, wider for bow and stern chasers; time for a gun captain to understand a new mark (heed)
+src/fall.rs    the fall of shot: `p` asks the gun captain where his ball would go (a dry run of the real flight, his spread by skill); each ball fired is forecast and its splash called by the spotter; the guns walk their fire on by the call
 src/melee.rs   hand-to-hand: cutlass, pike, pistol; skill, fatigue, will to fight; real wounds; the fallen stay (docs/MECHANICS.md)
 src/ship.rs    orders (course, sail, quarters, fire, mark, heave to); quartermaster steers; topmen set sail; drill; laying; firing; frightened by gunfire
 src/ai.rs      captains from their own person: skill, wit, dash, caution, obedience; missions; same orders as the player; chase / board / repel / strike; station keeping and the signals he has read (Held)
-src/signals.rs the code book (12 signals), the locker (a hand hoists in 8-20 s; Request, Hoisting, Flying), who a signal is made to, reading by range and lookout (Reading, read_seconds)
+src/signals.rs the code book (12 signals), the locker (a hand hoists in 8-20 s; Request, Hoisting, Flying), who a signal is made to, reading by range and lookout (Reading, read_seconds), a dull reader taking a look-alike flag (misread)
 src/game.rs    the sea, ships, shot; splinters and shot wounds into bodies; dismounted guns; log; scenarios
 src/glass.rs   the glass (t) and the eye (T): first-person view held relative to her head, tilt, reticle, TAB holds a ship;
                bearings in points, aspect, range in cables; "a brig, hull up, bearing NNE, about 150 m" (tachyon::sight)
-src/screen.rs  the command screen (legacy 08_interface): ship pane, chart, status strip, 6 panels (1 LOG 2 CREW 3 ORDERS 4 SIGNALS 5 SHIP 6 KEYS), walk/look/glass modes
+src/screen.rs  the command screen (legacy 08_interface): ship pane, chart (her lines ahead, beams and diagonals; the line of fire; the preview), status strip ("guns on ..."), 6 panels (1 LOG 2 CREW 3 ORDERS 4 SIGNALS 5 SHIP 6 KEYS), walk/look/glass modes
 src/main.rs    menu, keys, headless --snapshot / --bench
 ```
 
@@ -43,9 +44,11 @@ Phase 1 playable: menu, 5 scenarios, all 7 classes, crews as creatures (capped a
 
 2026-10-19, the glass: `t`/`T` take up the glass (7 deg, x10) or look by eye (70 deg); arrows sweep a quarter-field and tilt (-20..+40 deg), `+`/`-` the field, `f` dead ahead, `TAB` holds the next ship in sight (nearest first) and follows her, Esc puts it down. The pane shows sea, land (`sight::ground_bands`), ships (hull band, masts, canvas if set; hidden below the horizon by `sight::look`; your own ship left out), a reticle on the horizontal and a compass foot; the chart marks the field; the LOG panel carries the report. Snapshot: `--glass` or `--eye` (held on ship 1, or `--rel <deg>` off her head). Not yet: raising the glass taking time, lookouts reporting with their own accuracy, the fall-of-shot preview (`p`), weather to windward.
 
+2026-12-19: the helm bug is fixed (fore-and-aft sails were sheeted from the wrong angle, so the cutter and gunboat made no way; `tests/helm.rs`). Gunnery has its spotter: `p` (at quarters, mark named) asks the gun captain where his ball would go (track and splash on the chart, his spread by skill); every volley's fall is called ("Fall of shot: Short, about 2 cables, and to the right of her") and the gun captains walk their fire onto her by the call; the range a battery reckons for a mark is now a lasting error until corrected; fire as they bear waits for her to be level, nearer level the better the gun captain. The chart dots her line ahead, beams and diagonals and runs a line of fire to the mark; the status strip says "guns on ...". A dull signal midshipman may take a hoist for its look-alike.
+
 ## To port from the legacy game (in rough order)
-1. ~~The glass~~ done (see status). Left from `21`: the gun captain's fall-of-shot preview through the glass and on the chart.
-2. Signals and squadrons (`17`, `19`): done (18 Dec): the book, a hand hoisting in 8-20 s, made to one ship or the squadron, read after a delay by range and lookout (smoke stops it), ten of the twelve obeyed by AI consorts for as long as their discipline holds them, the SIGNALS panel (4), `--scenario squadron`. Left: tack and wear (5, 6, wait on SAIL-08/09), misreading, refusal, Popham's code, repeating frigates, flags drawn at the mastheads, a fleet hierarchy.
+1. ~~The glass~~ done (see status), and from `21` the fall-of-shot preview on the chart and the spotter's calls (19 Dec). Left: the arc through the glass, laying for her waterline, a gun captain who allows for the roll.
+2. Signals and squadrons (`17`, `19`): done (18 Dec): the book, a hand hoisting in 8-20 s, made to one ship or the squadron, read after a delay by range and lookout (smoke stops it), ten of the twelve obeyed by AI consorts for as long as their discipline holds them, the SIGNALS panel (4), `--scenario squadron`. Left: tack and wear (5, 6, wait on SAIL-08/09), refusal, Popham's code, repeating frigates, flags drawn at the mastheads, a fleet hierarchy.
 3. The tutorial courses (`22`), five missions passed from the ship's own state.
 4. Life aboard: watches and bells, meals from the casks, grog, sleep (`18`); psyche and morale, grievance, mutiny risk (`11`).
 5. The surgeon: tourniquet, splint, amputation, infection (engine work in `life/body`).

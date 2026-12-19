@@ -4,13 +4,14 @@
 use crate::ai::{self, Captain, Contact};
 use crate::crew::Role;
 use crate::data::{self, ShipClass};
+use crate::fall::{self, Forecast, Splash};
 use crate::board;
 use crate::foul::{self, Foul};
 use crate::glass;
 use crate::melee;
 use crate::ship::{Fire, Mark, Ship};
 use crate::signals::{self, Reading};
-use tachyon::ballistics::{Ballistics, Body, ShotEvent, V3};
+use tachyon::ballistics::{Ballistics, Body, Shot, ShotEvent, V3};
 use tachyon::craft::{self, CraftEvent};
 use tachyon::lang::Culture;
 use tachyon::life::body::{DamageKind, Height, WoundKind};
@@ -79,6 +80,8 @@ pub struct Game {
     /// Pairs of ships made fast to each other, and pairs lately cut apart (a, b, until).
     pub fouls: Vec<Foul>,
     pub parted: Vec<(usize, usize, f64)>,
+    /// Balls fired whose splash the spotters have yet to see (GUN-20).
+    pub falls: Vec<Forecast>,
 }
 
 /// Bathymetry for the scenarios: open water, a high island to the north
@@ -125,6 +128,7 @@ impl Game {
             classes: classes.clone(),
             fouls: Vec::new(),
             parted: Vec::new(),
+            falls: Vec::new(),
         };
         let (you, them): (Vec<(&str, f32, f32, f32)>, Vec<(&str, f32, f32, f32)>) = match scenario {
             Scenario::Action => (vec![("brig_14", 3000.0, 5000.0, 0.4)], vec![("brig_14", 3900.0, 4300.0, 4.7)]),
@@ -210,6 +214,7 @@ impl Game {
                         self.ships[j].hear_bang(s.pos[0], s.pos[1], 1.0);
                     }
                 }
+                self.expect_fall(&s);
                 self.shots.fire(s);
             }
         }
@@ -244,7 +249,48 @@ impl Game {
             m.ttl -= dt;
         }
         self.marks.retain(|m| m.ttl > 0.0);
+        // The spotters call the fall of shot, and the guns take heed (GUN-20, SGT-18).
+        let now = self.time;
+        self.resolve_falls();
+        for i in 0..self.ships.len() {
+            if let Some(call) = self.ships[i].call_fall(now) {
+                if self.ships[i].player {
+                    self.say(format!("Fall of shot: {call}"), Rgb(200, 215, 235));
+                }
+            }
+        }
         self.check_end();
+    }
+
+    /// A ball just fired: the dry run of its flight, so that the spotters know when and where to
+    /// look for its splash (GUN-20).
+    fn expect_fall(&mut self, s: &Shot) {
+        let Some(owner) = s.owner else { return };
+        let track = tachyon::ballistics::trajectory(s.mass, s.pos, s.vel, self.wind, self.sea.tide(), 0.25, 40.0);
+        let due = self.time + (track.len().saturating_sub(1) as f64 * 0.25 - 0.125).max(0.0);
+        self.falls.push(Forecast { shooter: owner, target: self.ships[owner].orders.target, track, due });
+    }
+
+    /// The balls due down by now come down on the sea: a ball that would have struck some ship is
+    /// no splash to call (the strike is told in the log); the rest her spotter notes, how far over
+    /// or short of her mark and how far to either side, the mark as she lies now.
+    fn resolve_falls(&mut self) {
+        let now = self.time;
+        let (due, rest): (Vec<Forecast>, Vec<Forecast>) = std::mem::take(&mut self.falls).into_iter().partition(|f| f.due <= now);
+        self.falls = rest;
+        let sea = self.sea.tide();
+        for f in due {
+            let Some(t) = f.target.and_then(|t| self.ships.get(t)) else { continue };
+            let struck = self.ships.iter().filter(|s| s.id != f.shooter).any(|s| matches!(fall::judge(&f.track, sea, s), fall::Verdict::Hull | fall::Verdict::Rigging(_)));
+            if struck {
+                continue;
+            }
+            let land = *f.track.last().unwrap_or(&f.track[0]);
+            let (from, mark) = ((self.ships[f.shooter].craft.x, self.ships[f.shooter].craft.y), (t.craft.x, t.craft.y));
+            let (along, across) = fall::miss(from, mark, (land[0], land[1]));
+            let range = (mark.0 - from.0).hypot(mark.1 - from.1);
+            self.ships[f.shooter].spotted.push(Splash { when: now, target: f.target, along, across, range });
+        }
     }
 
     /// What shot did: splinters among the men, guns dismounted, men struck.
@@ -511,7 +557,7 @@ impl Game {
     /// answered it.
     fn signal_step(&mut self, dt: f32) {
         let n = self.ships.len();
-        let mut done: Vec<(usize, usize)> = Vec::new();
+        let mut done: Vec<(usize, usize, f32)> = Vec::new();
         for i in 0..n {
             // A ship gone down flies nothing.
             if self.ships[i].craft.state == tachyon::craft::Floating::Foundered {
@@ -541,12 +587,12 @@ impl Game {
                     }
                 };
                 if spent >= need {
-                    done.push((j, i));
+                    done.push((j, i, seen.clarity));
                 }
             }
         }
-        for (j, i) in done {
-            self.made_out(i, j);
+        for (j, i, clarity) in done {
+            self.made_out(i, j, clarity);
         }
         // Hoists that have come down are no longer being read.
         let live: Vec<(usize, u32)> = self.ships.iter().enumerate().filter_map(|(i, s)| s.flying.as_ref().map(|f| (i, f.id))).collect();
@@ -567,8 +613,9 @@ impl Game {
         }
     }
 
-    /// Ship `j` has made out the flags ship `i` is flying.
-    fn made_out(&mut self, i: usize, j: usize) {
+    /// Ship `j` has made out the flags ship `i` is flying, seen as plain as `clarity`: a dull reader
+    /// may take them for their look-alike (SIG-07), and her captain, who believes it, acts on that.
+    fn made_out(&mut self, i: usize, j: usize, clarity: f32) {
         let own = self.ships[j].faction == self.ships[i].faction;
         let Some(fly) = self.ships[i].flying.as_mut() else { return };
         if fly.read_by.contains(&j) {
@@ -580,16 +627,21 @@ impl Game {
         if addressed {
             fly.answered.push(j);
         }
-        let Some(sig) = signals::by_number(request.number) else { return };
+        if signals::by_number(request.number).is_none() {
+            return;
+        }
+        // What she makes of the hoist: a dull hand at the glass may take it for its look-alike (SIG-07).
+        let read = signals::misread(request.number, self.ships[j].best_lookout(), clarity, self.rng.f32());
+        let Some(sig) = signals::by_number(read) else { return };
         let seen = &mut self.ships[j].made_out;
-        seen.push((i, request.number));
+        seen.push((i, read));
         if seen.len() > 6 {
             seen.remove(0);
         }
         let (from, reader) = (self.ships[i].name.clone(), self.ships[j].name.clone());
         if j == 0 && i != 0 {
             let how = if request.reply { "answers with" } else { "makes" };
-            self.say(format!("The {from} {how} {}.", signals::words(request.number)), Rgb(236, 222, 180));
+            self.say(format!("The {from} {how} {}.", signals::words(read)), Rgb(236, 222, 180));
         } else if i == 0 && addressed {
             self.say(format!("The {reader} has made out your signal."), Rgb(180, 210, 170));
         }

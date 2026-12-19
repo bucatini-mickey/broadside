@@ -23,6 +23,7 @@ pub mod contacts;
 pub mod crew;
 pub mod data;
 pub mod drill;
+pub mod fall;
 pub mod foul;
 pub mod game;
 pub mod glass;

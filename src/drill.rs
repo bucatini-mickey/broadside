@@ -198,3 +198,10 @@ impl Arc {
         self.aft > MAX_TRAIN || self.fore > MAX_TRAIN
     }
 }
+
+/// How near level (radians of roll) a gun captain waits for before he pulls the lanyard: two degrees
+/// for a raw hand, a little under one for a master. The bore is at the elevation he laid only when she
+/// is level, and a degree of roll is a hundred metres or more at a thousand (GUN-21).
+pub fn roll_window(skill: f32) -> f32 {
+    0.035 * (1.0 - 0.6 * skill.clamp(0.0, 1.0))
+}

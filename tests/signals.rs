@@ -582,3 +582,71 @@ fn the_game_is_won_when_the_enemy_has_struck_not_when_all_but_you_have() {
     g.tick();
     assert!(g.over.is_none());
 }
+
+// ------------------------------------------------------------ SIG-07
+
+/// How many of the two consorts took a hoist of No. `number` for something else, over `seeds`
+/// squadrons whose signal midshipmen all have `lookout` skill; and how many readings were made.
+fn misreadings(seeds: std::ops::Range<u64>, number: u8, lookout: f32) -> (usize, usize) {
+    let (mut wrong, mut total) = (0, 0);
+    for seed in seeds {
+        let mut g = squadron(seed);
+        for i in [1, 2] {
+            for p in g.ships[i].people.iter_mut() {
+                p.skills[skill_index("lookout")] = lookout;
+            }
+            let (x, y) = (g.ships[0].craft.x, g.ships[0].craft.y);
+            moor(&mut g, i, x + 150.0 * i as f32, y);
+        }
+        ask(&mut g, number, Addressee::Squadron);
+        for _ in 0..(60.0 / SECS) as usize {
+            g.tick();
+            if [1, 2].iter().all(|&i| !g.ships[i].made_out.is_empty()) {
+                break;
+            }
+        }
+        for i in [1, 2] {
+            for &(from, read) in &g.ships[i].made_out {
+                if from == 0 {
+                    total += 1;
+                    wrong += (read != number) as usize;
+                }
+            }
+        }
+    }
+    (wrong, total)
+}
+
+#[test]
+fn a_dull_signal_midshipman_sometimes_takes_the_wrong_flag_and_a_keen_one_never_does() {
+    let (wrong, total) = misreadings(1..13, 3, 0.0);
+    assert!(total >= 20, "only {total} readings made");
+    assert!(wrong >= 1, "a dull reader misread none of {total} hoists");
+    assert!(wrong * 2 < total, "a dull reader misread {wrong} of {total}: too many");
+    let (wrong, total) = misreadings(1..7, 3, 1.0);
+    assert!(total >= 10 && wrong == 0, "a keen reader misread {wrong} of {total}");
+}
+
+#[test]
+fn a_captain_acts_on_the_flag_his_ship_read_not_the_one_that_was_hoisted() {
+    // Hunt a seed in which a dull reader took No. 3 (make all sail) for its look-alike, No. 8 (report damage).
+    for seed in 1..40u64 {
+        let mut g = squadron(seed);
+        for p in g.ships[1].people.iter_mut() {
+            p.skills[skill_index("lookout")] = 0.0;
+        }
+        let (x, y) = (g.ships[0].craft.x, g.ships[0].craft.y);
+        moor(&mut g, 1, x + 150.0, y);
+        moor(&mut g, 2, x - 150.0, y);
+        ask(&mut g, 3, Addressee::Ship(1));
+        run(&mut g, 45.0);
+        let read = g.ships[1].made_out.iter().find(|&&(from, _)| from == 0).map(|&(_, n)| n);
+        if read == Some(8) {
+            let h = g.captains[1].as_ref().and_then(|c| c.held);
+            assert!(h.is_none_or(|h| h.number == 8), "he holds to {h:?}, but the flag he read was No. 8");
+            assert!(log_has(&g, &format!("The {} reports:", g.ships[1].name)), "she should have made the damage report that No. 8 asks for");
+            return;
+        }
+    }
+    panic!("no dull reader took No. 3 for No. 8 in forty squadrons");
+}

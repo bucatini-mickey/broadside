@@ -14,6 +14,7 @@
 
 use crate::crew::{Role, SKILLS};
 use crate::drill;
+use crate::fall::{self, Prediction};
 use crate::game::Game;
 use crate::glass::{self, Glass};
 use crate::ship::{wrap, Fire, Ship};
@@ -93,6 +94,8 @@ pub struct Ui {
     /// (0 the squadron, then each ship in company with you in turn).
     pub sig: usize,
     pub sig_to: usize,
+    /// What the gun captain last said of his shot (when, and the dry run), drawn on the chart for a while (GUN-19).
+    pub preview: Option<(f64, Prediction)>,
 }
 
 /// The ships of your own side in company with you, by number (not your own).
@@ -172,6 +175,7 @@ impl Ui {
             glass: Glass::new(true),
             sig: 0,
             sig_to: 0,
+            preview: None,
         }
     }
 }
@@ -330,6 +334,31 @@ fn effects_on_ship(f: &mut Frame, g: &Game, area: Rect, view: &MapView, place: &
     }
 }
 
+/// Whether a chart cell is open sea (not a coast, a ship or a word): what the rays may be drawn on.
+fn open_water(ch: char) -> bool {
+    matches!(ch, ' ' | '~' | '*')
+}
+
+/// The compass bearing from one place to another (sea space: x east, y south).
+fn bearing_between(from: (f32, f32), to: (f32, f32)) -> f32 {
+    (to.0 - from.0).atan2(-(to.1 - from.1)).rem_euclid(TAU)
+}
+
+/// What the guns are laid on, in the words of the status strip and the chart: "Vigilante stbd beam, 480 m,
+/// broadside (port)" (UI-19). `None` when no mark is named.
+pub fn guns_on(g: &Game) -> Option<String> {
+    let you = g.you();
+    let t = you.orders.target.and_then(|i| g.ships.get(i))?;
+    let (dx, dy) = (t.craft.x - you.craft.x, t.craft.y - you.craft.y);
+    let bearing = bearing_between((you.craft.x, you.craft.y), (t.craft.x, t.craft.y));
+    Some(format!("{} {}, {:.0} m, {}", t.name, glass::relative_short(wrap(bearing - you.craft.heading)), dx.hypot(dy), glass::aspect_short(t.craft.heading, bearing)))
+}
+
+/// The rays dotted out from her on the chart, as bearings relative to her head with a stride
+/// (every `n`th cell is dotted) and a brightness: her fore-and-aft line ahead (bright, every cell), astern,
+/// her beams, and the four-point diagonals between them (fainter) (UI-18).
+pub const RAYS: [(f32, u32, u8); 8] = [(0.0, 1, 0), (PI, 3, 1), (PI / 2.0, 2, 1), (-PI / 2.0, 2, 1), (PI / 4.0, 4, 2), (-PI / 4.0, 4, 2), (3.0 * PI / 4.0, 4, 2), (-3.0 * PI / 4.0, 4, 2)];
+
 fn draw_chart(f: &mut Frame, g: &Game, ui: &Ui, area: Rect) {
     let you = g.you();
     let refs: Vec<&tachyon::craft::Craft> = g.ships.iter().map(|s| &s.craft).collect();
@@ -346,6 +375,53 @@ fn draw_chart(f: &mut Frame, g: &Game, ui: &Ui, area: Rect) {
         let (rx, ry) = (x - cx, y - cy);
         (cols / 2 + ((rx * right.0 + ry * right.1) / ui.mpc).round() as i32, area.h / 2 + ((rx * down.0 + ry * down.1) / ui.mpc).round() as i32)
     };
+    // The word "ahead" at the end of her bow line, if there is open sea there to write it on.
+    {
+        let b = you.craft.heading;
+        let (sx, sy) = to_screen(you.craft.x + b.sin() * 9.0 * ui.mpc, you.craft.y - b.cos() * 9.0 * ui.mpc);
+        let px = area.x + sx * 2;
+        if sx >= 0 && sy >= 0 && sy < area.h && px + 6 < area.right() && (0..5).all(|k| open_water(f.get(px + k, area.y + sy).ch)) {
+            let bg = f.get(px, area.y + sy).bg;
+            f.text_clip(px, area.y + sy, 6, "ahead", Rgb(150, 190, 235), bg);
+        }
+    }
+    // How she lies to the sea round her: the rays and the line of fire fill only open water, and
+    // are never painted over a ship, a coast or a contact (UI-18).
+    {
+        let mut water = |x: f32, y: f32, ch: char, fg: Rgb| {
+            let (sx, sy) = to_screen(x, y);
+            if sx >= 0 && sy >= 0 && sx < cols && sy < area.h {
+                let px = area.x + sx * 2;
+                let c = f.get(px, area.y + sy);
+                if open_water(c.ch) {
+                    f.set(px, area.y + sy, Cell::new(ch, fg, c.bg));
+                }
+            }
+        };
+        let reach = ui.mpc * cols as f32 * 0.55;
+        let shades = [Rgb(150, 190, 235), Rgb(105, 135, 170), Rgb(72, 96, 124)];
+        for (rel, stride, shade) in RAYS {
+            let b = you.craft.heading + rel;
+            let (dx, dy) = (b.sin(), -b.cos());
+            let mut k = 3u32;
+            while (k as f32) * ui.mpc < reach {
+                if k % stride == 0 {
+                    water(you.craft.x + dx * k as f32 * ui.mpc, you.craft.y + dy * k as f32 * ui.mpc, '.', shades[shade as usize]);
+                }
+                k += 1;
+            }
+        }
+        // The line of fire to her mark, in `+`.
+        if let Some(t) = you.orders.target.and_then(|i| g.ships.get(i)) {
+            let (dx, dy) = (t.craft.x - you.craft.x, t.craft.y - you.craft.y);
+            let d = dx.hypot(dy);
+            let n = (d / ui.mpc) as u32;
+            for k in 2..n {
+                let s = k as f32 * ui.mpc / d;
+                water(you.craft.x + dx * s, you.craft.y + dy * s, '+', Rgb(240, 214, 120));
+            }
+        }
+    }
     let mut put = |x: f32, y: f32, ch: char, fg: Rgb| {
         let (sx, sy) = to_screen(x, y);
         if sx >= 0 && sy >= 0 && sx < cols && sy < area.h {
@@ -367,10 +443,44 @@ fn draw_chart(f: &mut Frame, g: &Game, ui: &Ui, area: Rect) {
     for s in &g.shots.shots {
         put(s.pos[0], s.pos[1], '.', Rgb(255, 240, 200));
     }
+    // What the gun captain said of his shot: the track (`-` where it skims, `.` where it is up) and an `x` at the splash.
+    let mut said: Option<(f32, f32, String)> = None;
+    if let Some((when, p)) = &ui.preview {
+        if g.time - when < fall::SHOWN_FOR {
+            let sea = g.sea.tide();
+            for w in p.track.windows(2) {
+                let n = ((w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]) / (0.5 * ui.mpc)).ceil().max(1.0) as u32;
+                for k in 0..n {
+                    let t = k as f32 / n as f32;
+                    let (x, y, z) = (w[0][0] + (w[1][0] - w[0][0]) * t, w[0][1] + (w[1][1] - w[0][1]) * t, w[0][2] + (w[1][2] - w[0][2]) * t);
+                    put(x, y, if z - sea < 3.0 { '-' } else { '.' }, Rgb(255, 232, 150));
+                }
+            }
+            put(p.splash[0], p.splash[1], 'x', Rgb(255, 120, 90));
+            said = Some((p.splash[0], p.splash[1], format!("x {:.0} m +-{:.0}: {}", p.range, p.spread, p.verdict.words())));
+        }
+    }
+    if let Some((x, y, text)) = said {
+        let (sx, sy) = to_screen(x, y);
+        // To the right of the splash, or to its left if there is no room.
+        let len = text.len() as i32;
+        let mut px = area.x + sx * 2 + 3;
+        if px + len > area.right() {
+            px = (area.x + sx * 2 - 2 - len).max(area.x);
+        }
+        if sy >= 0 && sy < area.h && px < area.right() {
+            let bg = f.get(px, area.y + sy).bg;
+            f.text_clip(px, area.y + sy, area.right() - px, &text, Rgb(255, 232, 150), bg);
+        }
+    }
     // Names beside the ships.
     for s in &g.ships {
         let (sx, sy) = to_screen(s.craft.x, s.craft.y);
-        let mut label = if s.struck { format!("{} (struck)", s.name) } else { s.name.clone() };
+        // Her bearing, range and aspect are written at her end of the line of fire.
+        let mut label = if s.id != 0 && you.orders.target == Some(s.id) { guns_on(g).unwrap_or_else(|| s.name.clone()) } else { s.name.clone() };
+        if s.struck {
+            label += " (struck)";
+        }
         // The flags she is flying, as the number at her masthead.
         if let Some(fly) = &s.flying {
             label += &format!(" [No. {}]", fly.request.number);
@@ -408,7 +518,8 @@ fn draw_strip(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
         Fire::AtWill => "fire as they bear",
         Fire::Broadside(_) => "broadside!",
     };
-    let line2 = format!(" {course}  {} ({:.0}%)  {q}, {fire}  heel {:+.0}", sail_words(you.orders.sail), you.set * 100.0, you.craft.roll.to_degrees());
+    let on = guns_on(g).map(|s| format!("  guns on {s}")).unwrap_or_default();
+    let line2 = format!(" {course}{on}  {} ({:.0}%)  {q}, {fire}  heel {:+.0}", sail_words(you.orders.sail), you.set * 100.0, you.craft.roll.to_degrees());
     f.text_clip(r.x, r.y + 1, r.w, &line2, if you.orders.quarters { t.warn } else { t.text }, bg);
 }
 
@@ -707,7 +818,7 @@ fn draw_ship_info(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
     }
 }
 
-pub const KEYS: [(&str, &str); 28] = [
+pub const KEYS: [(&str, &str); 29] = [
     ("a d", "alter course 5 deg"),
     ("A D", "alter course 30 deg"),
     ("x", "steady as she goes"),
@@ -717,6 +828,7 @@ pub const KEYS: [(&str, &str); 28] = [
     ("b", "beat to quarters / stand down"),
     ("n", "name your mark (next enemy)"),
     ("f", "fire as they bear / hold fire"),
+    ("p", "ask the gun captain where his shot would fall"),
     ("[ ]", "larboard / starboard broadside"),
     ("1-6 Tab", "panels"),
     ("m", "walk mode: be the captain"),

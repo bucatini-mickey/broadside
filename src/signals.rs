@@ -9,7 +9,8 @@
 //! the flags after a delay set by the range and her best lookout
 //! ([`Reading`], [`read_seconds`], SIG-05). What the captain does about it
 //! is `ai::Captain::hear` (SIG-03). Reading through fog and smoke goes
-//! through the sight model (`glass::look_flag`); misreading and refusal are
+//! through the sight model (`glass::look_flag`); a dull reader may take one
+//! hoist for its look-alike ([`misread`], SIG-07); refusal is
 //! not wired yet.
 
 /// What a signal asks of the ship that reads it.
@@ -159,6 +160,40 @@ pub fn read_seconds(range: f32, lookout: f32) -> f32 {
     3.0 + range.max(0.0) / 100.0 * (1.5 - lookout.clamp(0.0, 1.0))
 }
 
+/// The hoist a dull hand takes another for at a distance (SIG-07): each of the twelve flags has a
+/// look-alike (1 and 7, 2 and 12, 3 and 8, 4 and 9, 5 and 6, 10 and 11).
+pub fn confused_with(n: u8) -> u8 {
+    match n {
+        1 => 7,
+        7 => 1,
+        2 => 12,
+        12 => 2,
+        3 => 8,
+        8 => 3,
+        4 => 9,
+        9 => 4,
+        5 => 6,
+        6 => 5,
+        10 => 11,
+        11 => 10,
+        n => n,
+    }
+}
+
+/// The chance that a hoist is misread, by the reader's best lookout (0..1) and how plainly the flags
+/// show (`clarity`, [`LEGIBLE`] at the least): a keen reader hardly ever errs, a dull one at the edge of
+/// sight takes the wrong flag about once in four (SIG-07).
+pub fn misread_chance(lookout: f32, clarity: f32) -> f32 {
+    let dull = (1.0 - lookout.clamp(0.0, 1.0)).powi(2);
+    let faint = (LEGIBLE / clarity.max(LEGIBLE)).min(1.0);
+    (0.30 * dull * (0.4 + 0.6 * faint)).min(0.35)
+}
+
+/// The number the reader takes the hoist `number` to be, given a throw `roll` (0..1) against the chance.
+pub fn misread(number: u8, lookout: f32, clarity: f32, roll: f32) -> u8 {
+    if roll < misread_chance(lookout, clarity) { confused_with(number) } else { number }
+}
+
 /// The number she hoists to answer "Report your damage" (8): 12, "Well
 /// done", if she is little hurt, else 8, flown back as "I have damage"
 /// (`docs/legacy/19` s3).
@@ -209,6 +244,25 @@ mod tests {
             assert!(read_seconds(range, 0.2) > read_seconds(range, 0.8), "a better lookout reads sooner");
         }
         assert!(read_seconds(0.0, 1.0) >= 3.0, "never instant");
+    }
+
+    #[test]
+    fn a_dull_reader_misreads_often_and_a_keen_one_hardly_ever() {
+        // Every flag has one look-alike, which has it for its own.
+        for n in 1..=12u8 {
+            let m = confused_with(n);
+            assert!(m != n && (1..=12).contains(&m) && confused_with(m) == n, "{n} and {m}");
+        }
+        // At the edge of sight a dull reader errs about one time in four, a keen one almost never.
+        assert!(misread_chance(0.0, LEGIBLE) > 0.25 && misread_chance(0.0, LEGIBLE) <= 0.35);
+        assert!(misread_chance(0.95, LEGIBLE) < 0.01);
+        // Plainer flags are surer, and a better reader surer still.
+        assert!(misread_chance(0.2, 8.0) < misread_chance(0.2, LEGIBLE));
+        assert!(misread_chance(0.8, 3.0) < misread_chance(0.2, 3.0));
+        // A throw under the chance takes the look-alike; over it, the true flag.
+        let c = misread_chance(0.1, 3.0);
+        assert_eq!(misread(3, 0.1, 3.0, c * 0.5), 8);
+        assert_eq!(misread(3, 0.1, 3.0, c + 0.01), 3);
     }
 
     #[test]

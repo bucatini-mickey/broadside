@@ -11,7 +11,7 @@
 use broadside::game::{Game as World_, Scenario, SECS};
 use broadside::glass::{self, Glass};
 use broadside::signals::{self, Addressee, Request};
-use broadside::{ai, data, screen};
+use broadside::{ai, data, fall, screen};
 use broadside::screen::{Mode, Panel, Ui};
 use broadside::ship::Fire;
 use std::io;
@@ -225,6 +225,14 @@ impl App {
                     ui.message = "Name a mark first (n), or the guns are laid level.".into();
                 }
             }
+            Key::Char('p') => match fall::preview(g) {
+                Ok(p) => {
+                    let words = p.words(g.you());
+                    ui.preview = Some((g.time, p));
+                    g.say(words, Rgb(232, 214, 160));
+                }
+                Err(why) => ui.message = why.into(),
+            },
             Key::Char('[') => you.orders.fire = Fire::Broadside(-1),
             Key::Char(']') => you.orders.fire = Fire::Broadside(1),
             Key::Char('n') => {
