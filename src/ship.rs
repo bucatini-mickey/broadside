@@ -747,7 +747,7 @@ impl Ship {
         let square = if a >= 0.0 { a.clamp(0.95, PI / 2.0) } else { a.clamp(-PI / 2.0, -0.95) };
         // Fore-and-aft sails sheeted to the wind on the lee side.
         let rel = wrap(ay.atan2(ax) - (fwd.1.atan2(fwd.0)));
-        let sheet = (rel.abs().min(PI) * 0.45).clamp(0.1, 1.3) * if rel > 0.0 { -1.0 } else { 1.0 };
+        let sheet = ((PI - rel.abs().min(PI)) * 0.5).clamp(0.1, 1.45) * if rel > 0.0 { -1.0 } else { 1.0 };
         let heave = self.orders.heave_to;
         let backed = if self.class.rig() == crate::data::Rig::Cutter { "jib" } else { "fore" };
         for f in self.craft.foils.iter_mut().filter(|f| f.medium == tachyon::craft::Medium::Air) {
