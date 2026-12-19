@@ -142,8 +142,21 @@ pub fn hurt(ship: &Ship) -> f32 {
     (0.5 * men + 0.35 * water + 0.25 * guns).min(1.0)
 }
 
+/// The gap (m) a prize keeps astern of the ship that took her (BRD-09).
+pub const PRIZE_GAP: f32 = 150.0;
+
 /// Think (now and then) and set orders.
 pub fn command(cap: &mut Captain, ship: &mut Ship, others: &[Contact], sea: &Sea, wind: (f32, f32), dt: f32) {
+    // A prize sails after the ship that took her, under her prize master: no fighting, no signals (BRD-09).
+    if let Some(p) = &ship.prize {
+        cap.mission = Mission::Station(p.captor, PRIZE_GAP);
+        cap.held = None;
+        pursue(cap, ship, others, sea, wind, dt);
+        ship.orders.fire = Fire::Hold;
+        ship.orders.quarters = false;
+        ship.orders.boarders_away = false;
+        return;
+    }
     if ship.struck {
         cap.mission = Mission::Struck;
     }

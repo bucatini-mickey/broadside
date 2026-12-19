@@ -117,6 +117,8 @@ pub struct Ship {
     /// How her guns reckon the range of the mark they are laid on, and the splashes of the
     /// last volley that her spotter has yet to call (GUN-20, SGT-18).
     pub judging: Option<Judging>,
+    /// She was taken: by whom, and the men put aboard to sail her (BRD-09).
+    pub prize: Option<Prize>,
     pub spotted: Vec<Splash>,
     rudder: f32,
     last_quarters: bool,
@@ -134,6 +136,20 @@ pub struct Judging {
     pub bias: f32,
     /// Volleys called since it was first reckoned.
     pub corrections: u32,
+}
+
+/// A ship taken (BRD-09): the ship that took her, and the men of the captor put aboard to sail her
+/// (places in her roll, the prize master first), who are her people now and no longer foreign.
+#[derive(Clone, Debug)]
+pub struct Prize {
+    pub captor: usize,
+    pub crew: Vec<usize>,
+    pub taken: f64,
+}
+
+/// How many hands are put aboard a prize: a tenth of her complement, three at the least, a dozen at the most.
+pub fn prize_crew_size(class: &ShipClass) -> usize {
+    (class.max_crew as usize / 10).clamp(3, 12)
 }
 
 /// What a ship's guns need to know about the mark: where she is, how she
@@ -191,6 +207,7 @@ impl Ship {
             made_out: Vec::new(),
             hoists: 0,
             judging: None,
+            prize: None,
             spotted: Vec::new(),
             rudder: 0.0,
             last_quarters: false,

@@ -260,6 +260,8 @@ impl Game {
             }
         }
         self.check_end();
+        // A ship that struck with boarders on her deck is taken as a prize (after the end is judged, so that a victory is still a victory).
+        self.prize_step();
     }
 
     /// A ball just fired: the dry run of its flight, so that the spotters know when and where to
@@ -668,6 +670,52 @@ impl Game {
         }
     }
 
+    /// A ship that has struck, with boarders of the ship she struck to on her deck, is taken as a prize
+    /// (BRD-09): the best seamen of them are put aboard her to sail her, the rest are called home, and
+    /// she follows her captor under a prize master. Her own people are prisoners (the struck ship's men
+    /// have laid down their arms, `melee::step`). Not yet: her people confined, her stores and guns
+    /// counted, sailing her to a port, prize money (ECO-04); the game still ends the moment the last
+    /// enemy strikes, so a lone prize is taken after its end.
+    fn prize_step(&mut self) {
+        for x in 1..self.ships.len() {
+            let s = &self.ships[x];
+            if !s.struck || s.prize.is_some() || s.player || s.craft.state == tachyon::craft::Floating::Foundered {
+                continue;
+            }
+            let Some(y) = self.fouls.iter().find(|f| f.a == x || f.b == x).map(|f| if f.a == x { f.b } else { f.a }) else { continue };
+            if self.ships[y].faction == s.faction || self.ships[y].struck {
+                continue;
+            }
+            let aboard = board::foreigners(&self.ships[x], y);
+            if aboard.len() >= 2 {
+                self.take_prize(x, y, aboard);
+            }
+        }
+    }
+
+    /// Ship `y`'s men `aboard` ship `x`, who has struck: put some of them in charge of her.
+    fn take_prize(&mut self, x: usize, y: usize, aboard: Vec<usize>) {
+        let want = crate::ship::prize_crew_size(&self.ships[x].class);
+        let rank = |p: &crate::crew::Person| p.skill("seamanship") + p.skill("leadership") + if matches!(p.role, Role::Lieutenant | Role::Midshipman | Role::Master | Role::Boatswain) { 0.5 } else { 0.0 };
+        let mut crew = aboard;
+        crew.sort_by(|&a, &b| rank(&self.ships[x].people[b]).total_cmp(&rank(&self.ships[x].people[a])));
+        crew.truncate(want);
+        for &i in &crew {
+            // They are her people now, and not foreign aboard her: a recall will not call them home.
+            let p = &mut self.ships[x].people[i];
+            p.home = None;
+            p.boarding = false;
+        }
+        let master = crew[0];
+        let (captor, prize_name, master_name) = (self.ships[y].name.clone(), self.ships[x].name.clone(), self.ships[x].people[master].name());
+        // Her colours are the captor's now; the rest of the boarders come home, and her prize master commands.
+        self.ships[x].faction = self.ships[y].faction;
+        self.ships[x].prize = Some(crate::ship::Prize { captor: y, crew: crew.clone(), taken: self.time });
+        self.captains[x] = Some(Captain::from(&self.ships[x].people[master]));
+        self.ships[y].orders.boarders_away = false;
+        self.say(format!("The {captor} takes the {prize_name} as a prize: {} hands put aboard her under {master_name}, her people prisoners.", crew.len()), Rgb(236, 222, 180));
+    }
+
     /// Fouled pairs move as one; ordered to cut free, each ship's hands go
     /// to her rail and cut, and the pair parts when the work is done.
     fn foul_step(&mut self, dt: f32) {
@@ -681,11 +729,13 @@ impl Game {
                 let other = if k == f.a { f.b } else { f.a };
                 let mine = crate::crew::boarding_party(&s.people, &|i| s.able(&s.people[i]), 999).len();
                 let theirs = crate::crew::boarding_party(&self.ships[other].people, &|i| self.ships[other].able(&self.ships[other].people[i]), 999).len();
+                // His own boarders still on her deck are not to be left behind: he does not cut free while they are there.
+                let across = board::foreigners(&self.ships[other], k).len();
                 let s = &mut self.ships[k];
                 if self.captains[k].is_some() && !s.player && !s.struck && self.time - f.since >= board::AI_RESOLVE && mine * 5 >= theirs * 4 && f.party[(k != f.a) as usize].is_none() {
                     s.orders.boarders_away = true;
                 }
-                if self.captains[k].as_ref().is_some_and(|c| c.mission != crate::ai::Mission::Repel) && !s.player && !s.struck && self.time - f.since >= foul::AI_PATIENCE + if s.orders.boarders_away { 60.0 } else { 0.0 } {
+                if self.captains[k].as_ref().is_some_and(|c| c.mission != crate::ai::Mission::Repel) && !s.player && !s.struck && across == 0 && self.time - f.since >= foul::AI_PATIENCE + if s.orders.boarders_away { 60.0 } else { 0.0 } {
                     s.orders.cut_free = true;
                 }
             }
