@@ -572,7 +572,7 @@ fn main() -> io::Result<()> {
         tachyon::display::Display::from_env().apply(&mut f);
         std::fs::write(&path, f.to_html())?;
         std::fs::write(format!("{path}.txt"), f.to_text())?;
-        println!("{}: {ticks} ticks at {per:.2} ms; wrote {path}", s.title());
+        println!("{}: {ticks} ticks at {per:.2} ms; wrote {path}", the_demo.map(|d| format!("Demo: {}", d.title())).unwrap_or_else(|| s.title()));
         for (l, _) in g.log.lines.iter().rev().take(25).collect::<Vec<_>>().into_iter().rev() {
             println!("  {l}");
         }
