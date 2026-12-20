@@ -7,13 +7,16 @@
 //! Scenarios: action, frigates, odds, squadron, line, free (a brig; --class <key> for another).
 //! `--signal <n>` makes signal number n to the squadron as the bench begins (`--panel signals` shows it).
 //! `--demo <combat|boarding|line|crew|squadron|glass>` starts a demo (`broadside::demo`); with
-//! `--bench` or `--snapshot` it runs that demo headless.
+//! `--bench` or `--snapshot` it runs that demo headless. `--steady-wind` holds the wind as the
+//! scenario set it (the old constant wind), to compare a run with and without the weather;
+//! `--strip <secs>` prints the status strip's conning and weather rows every so many game seconds
+//! of a bench.
 
 
 use broadside::game::{Game as World_, Scenario, SECS};
 use broadside::glass::{self, Glass};
 use broadside::signals::{self, Addressee, Request};
-use broadside::{ai, data, demo, fall, screen};
+use broadside::{ai, data, demo, fall, screen, weather};
 use broadside::demo::{Demo, DEMOS};
 use broadside::screen::{Mode, Panel, Ui};
 use broadside::ship::Fire;
@@ -55,7 +58,7 @@ struct App {
 fn main_menu() -> Menu {
     Menu::new(vec![
         ("Demos: start here".into(), "Combat, boarding, a 74's lower gundeck, the ship and her people, a squadron by signal, the glass: each set up so something happens at once, and the log says what to look at.".into()),
-        ("Single action: brig against brig".into(), "Two 14-gun brigs off an island, a fresh breeze from the south-west. Beat to quarters, close her, and fight her guns with yours.".into()),
+        ("Single action: brig against brig".into(), "Two 14-gun brigs off an island, a fresh breeze from the southward that will not stay there. Beat to quarters, close her, and fight her guns with yours.".into()),
         ("Frigate duel".into(), "Two 38-gun frigates, 284 men apiece: the classic single-ship action of the age.".into()),
         ("Against the odds".into(), "Your 18-gun sloop against a brig and a cutter that mean to take you between them.".into()),
         ("A squadron".into(), "Your sloop with two brigs in company, against two brigs. Your consorts have captains of their own: command them by signal (panel 4).".into()),
@@ -448,6 +451,10 @@ fn main() -> io::Result<()> {
         if flag("--auto") {
             g.captains[0] = Some(ai::Captain::from(&g.ships[0].people[0]));
         }
+        if flag("--steady-wind") {
+            // The old constant wind, to compare a run with and without the weather.
+            g.weather = weather::Weather::steady(g.wind, g.time);
+        }
         if flag("--alongside") {
             // Set the first two ships rail to rail, closing slowly, so they foul (for watching boarding headless).
             let (x, y) = (g.ships[0].craft.x, g.ships[0].craft.y);
@@ -469,15 +476,26 @@ fn main() -> io::Result<()> {
         if let Some(number) = arg("--signal").and_then(|s| s.parse::<u8>().ok()) {
             g.ships[0].orders.signal = Some(Request { number, to: Addressee::Squadron, reply: false });
         }
+        // --strip <secs>: the status strip's conning and weather rows, every so many game seconds.
+        let strip_every = arg("--strip").and_then(|s| s.parse::<f64>().ok()).filter(|s| *s >= SECS);
+        let mut strip: Vec<String> = Vec::new();
         let t = Instant::now();
-        for _ in 0..n {
+        for k in 0..n {
             if flag("--board") && !g.fouls.is_empty() {
                 g.ships[0].orders.boarders_away = true;
             }
             g.tick();
+            if let Some(every) = strip_every {
+                if (k + 1) % (every / SECS).round().max(1.0) as u32 == 0 {
+                    strip.push(format!("  strip: {} | {}", screen::conning_line(&g), screen::weather_line(&g)));
+                }
+            }
         }
         let el = t.elapsed().as_secs_f64();
         println!("{n} ticks ({:.0} game s) in {el:.2} s: {:.2} ms a tick", n as f64 * SECS, el * 1000.0 / n as f64);
+        for l in &strip {
+            println!("{l}");
+        }
         if flag("--log") {
             for (l, _) in &g.log.lines {
                 println!("  {l}");
@@ -487,6 +505,15 @@ fn main() -> io::Result<()> {
             let (fit, hurt, dead) = s.muster();
             let fought: u32 = s.people.iter().map(|p| p.fray.blows).sum();
             println!("  muster: the {} {fit} fit, {hurt} hurt, {dead} dead; {fought} blows struck in hand-to-hand by her men", s.name);
+        }
+        // The wind: how it began, how it is now, the shifts so far and the next (ENV-01, ENV-08).
+        let w = &g.weather;
+        println!("  wind: began {}, force {}; now {}", screen::points(w.from0), weather::force(w.speed0), screen::weather_line(&g).trim_start_matches("wind "));
+        for s in w.begun() {
+            println!("  wind: at {}, {}", weather::clock(s.start), s.words());
+        }
+        if let Some(next) = w.shifts.iter().find(|s| s.start > w.now) {
+            println!("  wind: next shift at {}, {}", weather::clock(next.start), next.words());
         }
         for s in &g.ships {
             if s.hoists > 0 || !s.made_out.is_empty() {
@@ -517,6 +544,9 @@ fn main() -> io::Result<()> {
         };
         if flag("--auto") {
             g.captains[0] = Some(ai::Captain::from(&g.ships[0].people[0]));
+        }
+        if flag("--steady-wind") {
+            g.weather = weather::Weather::steady(g.wind, g.time);
         }
         if let Some(number) = arg("--signal").and_then(|s| s.parse::<u8>().ok()) {
             g.ships[0].orders.signal = Some(Request { number, to: Addressee::Squadron, reply: false });

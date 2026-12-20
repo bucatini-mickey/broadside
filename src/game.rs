@@ -9,8 +9,10 @@ use crate::board;
 use crate::foul::{self, Foul};
 use crate::glass;
 use crate::melee;
-use crate::ship::{Fire, Mark, Ship};
+use crate::screen::points;
+use crate::ship::{wrap, Fire, Mark, Ship};
 use crate::signals::{self, Reading};
+use crate::weather::{self, Weather};
 use tachyon::ballistics::{Ballistics, Body, Shot, ShotEvent, V3};
 use tachyon::craft::{self, CraftEvent};
 use tachyon::lang::Culture;
@@ -32,6 +34,17 @@ pub struct Mark2 {
     pub fg: Rgb,
     pub ttl: f32,
 }
+
+/// What the log has told of a ship on the ground: that she took it, and since when she has been
+/// off it again (she is said to float off once she has stayed off [`OFF_THE_GROUND`] seconds).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Ground {
+    pub told: bool,
+    pub off_since: Option<f64>,
+}
+
+/// Seconds a ship that took the ground must stay off it before the log says she floats off.
+pub const OFF_THE_GROUND: f64 = 30.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scenario {
@@ -71,7 +84,15 @@ pub struct Game {
     pub smoke: Vec<(Murk, f32)>,
     pub marks: Vec<Mark2>,
     pub log: Log,
+    /// The general wind now (m/s, the way it blows): the sea is raised by it, shot flies in it and
+    /// captains plan by it. It is set from `weather` every tick (set `weather` to change it); each
+    /// ship sails on the wind where she is, puffs and all (`Weather::at`).
     pub wind: (f32, f32),
+    /// The wind as it drifts, gusts and comes round as weather passes (ENV-01, ENV-08).
+    pub weather: Weather,
+    /// Her officer of the watch has said that the wind heads her: the course given is nearer the
+    /// wind than she will lie (said again once she can lie it, and it heads her once more).
+    pub headed: bool,
     pub cultures: Vec<Culture>,
     pub rng: Rng,
     pub time: f64,
@@ -82,6 +103,8 @@ pub struct Game {
     pub parted: Vec<(usize, usize, f64)>,
     /// Balls fired whose splash the spotters have yet to see (GUN-20).
     pub falls: Vec<Forecast>,
+    /// What the log has told of each ship on the ground (by ship).
+    pub ground: Vec<Ground>,
 }
 
 /// Bathymetry for the scenarios: open water, a high island to the north
@@ -113,7 +136,9 @@ impl Game {
         let settings = SeaSettings { res: 16.0, tide_range: 2.0, tidal_stream: (0.4, -0.2), steady: (0.05, 0.0), eddy_threshold: 0.8, seed: seed as u32, ..Default::default() };
         let mut sea = Sea::new(512, 512, settings, depth);
         sea.add_whirlpool(Whirlpool::new(4800.0, 2600.0, 40.0, 3.0, 1.0));
+        // A fresh breeze from about S by W to begin with; from then on it drifts, gusts and comes round.
         let wind = (2.0, -8.5);
+        let weather = Weather::new(seed, wind, hour * 3600.0);
         sea.set_time(hour * 3600.0);
         sea.settle(wind);
         let cultures = vec![Culture::new(seed.wrapping_mul(31) + 1), Culture::new(seed.wrapping_mul(31) + 2)];
@@ -126,6 +151,8 @@ impl Game {
             marks: Vec::new(),
             log: Log::new(400),
             wind,
+            weather,
+            headed: false,
             cultures,
             rng: Rng::new(seed),
             time: hour * 3600.0,
@@ -134,6 +161,7 @@ impl Game {
             fouls: Vec::new(),
             parted: Vec::new(),
             falls: Vec::new(),
+            ground: Vec::new(),
         };
         let (you, them): (Vec<(&str, f32, f32, f32)>, Vec<(&str, f32, f32, f32)>) = match scenario {
             Scenario::Action => (vec![("brig_14", 3000.0, 5000.0, 0.4)], vec![("brig_14", 3900.0, 4300.0, 4.7)]),
@@ -180,8 +208,9 @@ impl Game {
     }
 
     pub fn say(&mut self, s: impl Into<String>, c: Rgb) {
-        let h = (self.time / 3600.0) % 24.0;
-        let stamp = format!("{:02}:{:02} ", h as u32, ((h.fract()) * 60.0) as u32);
+        // The minute by whole minutes of the clock (from the hour's fraction it came out a minute
+        // short on the stroke of each minute).
+        let stamp = format!("{} ", weather::clock(self.time));
         self.log.push(stamp + &s.into(), c);
     }
 
@@ -198,8 +227,14 @@ impl Game {
     pub fn tick(&mut self) {
         let dt = SECS as f32;
         self.time += SECS;
+        // The wind drifts, gusts and comes round (ENV-01, ENV-08); the officer of the watch says so.
+        self.weather.step(self.time, dt);
+        self.wind = self.weather.wind;
+        self.weather_news();
         self.sea.step(dt, self.wind);
-        // Captains decide.
+        // Each ship has the wind where she is: the general wind, with the puff or lull on her.
+        let airs: Vec<(f32, f32)> = self.ships.iter().map(|s| self.weather.at(s.craft.x, s.craft.y)).collect();
+        // Captains decide (by the general wind: they do not plan by the puffs).
         let contacts: Vec<Contact> = self.ships.iter().map(|s| Contact { id: s.id, x: s.craft.x, y: s.craft.y, heading: s.craft.heading, vx: s.craft.vx, vy: s.craft.vy, faction: s.faction, struck: s.struck, hurt: ai::hurt(s), fighters: crate::crew::boarding_party(&s.people, &|i| s.able(&s.people[i]), 999).len() }).collect();
         for i in 0..self.ships.len() {
             if let Some(cap) = self.captains[i].as_mut() {
@@ -209,7 +244,7 @@ impl Game {
         // Ships work: helm, sail, guns.
         let marks: Vec<Option<Mark>> = (0..self.ships.len()).map(|i| self.ships[i].orders.target.and_then(|t| self.mark_of(t))).collect();
         for i in 0..self.ships.len() {
-            let fired = self.ships[i].step(dt, &self.sea, self.wind, marks[i]);
+            let fired = self.ships[i].step(dt, &self.sea, airs[i], marks[i]);
             for s in fired {
                 self.marks.push(Mark2 { at: s.pos, ch: '*', fg: Rgb(255, 214, 120), ttl: 1.0 });
                 self.smoke.push((Murk { x: s.pos[0], y: s.pos[1], radius: 10.0, top: 20.0, visibility: 40.0 }, 90.0));
@@ -224,8 +259,8 @@ impl Game {
             }
         }
         // Hulls float, sail and roll; their people live.
-        for s in &mut self.ships {
-            s.craft.step(&self.sea, self.wind);
+        for (s, air) in self.ships.iter_mut().zip(&airs) {
+            s.craft.step(&self.sea, *air);
         }
         self.collide_ships();
         self.foul_step(dt);
@@ -242,10 +277,11 @@ impl Game {
         }
         self.hits(&events);
         self.news();
-        // Smoke drifts and thins; flashes fade.
+        // Smoke drifts on the wind where it hangs, and thins; flashes fade.
         for (m, ttl) in &mut self.smoke {
-            m.x += self.wind.0 * dt;
-            m.y += self.wind.1 * dt;
+            let air = self.weather.at(m.x, m.y);
+            m.x += air.0 * dt;
+            m.y += air.1 * dt;
             m.radius += 0.25 * dt;
             *ttl -= dt;
         }
@@ -396,16 +432,27 @@ impl Game {
     /// Pass on what happened aboard the player's ship (and the big news from others).
     fn news(&mut self) {
         let mut lines: Vec<(String, Rgb)> = Vec::new();
+        let now = self.time;
+        self.ground.resize(self.ships.len(), Ground::default());
         for (i, s) in self.ships.iter_mut().enumerate() {
             for n in s.notes.drain(..) {
                 if i == 0 || n.urgent {
                     lines.push((n.text, if n.urgent { Rgb(255, 200, 120) } else { Rgb(200, 200, 210) }));
                 }
             }
+            // A ship pounding on a bank (a puff drives her on, she lifts off, she strikes again) is
+            // told once: she takes the ground, and she floats off when she has stayed off a while.
+            let ground = &mut self.ground[i];
             for e in s.craft.events.drain(..) {
                 let t = match e {
-                    CraftEvent::Grounded { speed, .. } => Some(format!("The {} takes the ground at {:.1} knots!", s.name, speed * 1.944)),
-                    CraftEvent::Refloated => Some(format!("The {} floats off.", s.name)),
+                    CraftEvent::Grounded { speed, .. } => {
+                        ground.off_since = None;
+                        (!std::mem::replace(&mut ground.told, true)).then(|| format!("The {} takes the ground at {:.1} knots!", s.name, speed * 1.944))
+                    }
+                    CraftEvent::Refloated => {
+                        ground.off_since = Some(now);
+                        None
+                    }
                     CraftEvent::Foundered => Some(format!("The {} is going down!", s.name)),
                     CraftEvent::Holed { below_water: true, .. } => Some(format!("The {} is holed below the waterline.", s.name)),
                     CraftEvent::Collided { impulse, .. } if impulse > 2e4 => Some(format!("The {} runs aboard another ship!", s.name)),
@@ -414,6 +461,10 @@ impl Game {
                 if let Some(t) = t {
                     lines.push((t, Rgb(255, 170, 110)));
                 }
+            }
+            if ground.told && s.craft.state == tachyon::craft::Floating::Afloat && ground.off_since.is_some_and(|t| now - t >= OFF_THE_GROUND) {
+                *ground = Ground::default();
+                lines.push((format!("The {} floats off.", s.name), Rgb(255, 170, 110)));
             }
             let life_events = std::mem::take(&mut s.craft.scene.life.events);
             for e in &life_events {
@@ -431,6 +482,31 @@ impl Game {
         }
         for (t, c) in lines {
             self.say(t, c);
+        }
+    }
+
+    /// The officer of the watch on the wind (ENV-08): a shift as it comes round and once it has,
+    /// the breeze freshening or moderating, and a course of yours the wind has headed (one nearer
+    /// the wind than she will lie: she is taken aback and loses way unless you bear up for it).
+    /// Not said while your lieutenant has the deck: he lays his own courses.
+    fn weather_news(&mut self) {
+        for line in self.weather.news(SECS as f32) {
+            self.say(line, weather::SKY);
+        }
+        let Some(you) = self.ships.first() else { return };
+        let Some(course) = you.orders.course.filter(|_| !you.orders.heave_to && !you.struck && self.captains[0].is_none()) else {
+            self.headed = false;
+            return;
+        };
+        let (from, close) = (self.weather.from, ai::pointing(you));
+        let off = wrap(course - from);
+        if !self.headed && off.abs() < close - 2f32.to_radians() {
+            self.headed = true;
+            let best = from + off.signum() * close;
+            let line = format!("The wind heads her: with it at {} she will lie no nearer than {}, not {} as ordered.", points(from), points(best), points(course));
+            self.say(line, weather::SKY);
+        } else if self.headed && off.abs() > close + 3f32.to_radians() {
+            self.headed = false;
         }
     }
 

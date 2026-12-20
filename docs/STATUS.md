@@ -1,8 +1,8 @@
 # Broadside: where the game stands (20 Dec 2026)
 
-This page covers the newest work: branch `queue/broadside-demos`. That branch is bs-008 (19 Dec) plus the demos. The full row-by-row ledger is `docs/MECHANICS.md`, with 341 mechanics from the legacy design docs: **116 ported, 77 partial and 148 missing**.
+This page covers the newest work: branch `queue/broadside-weather1` (bs-010, 20 Dec: the wind). That branch is `queue/broadside-demos` (bs-008 of 19 Dec, plus the demos) with weather 1 on top. The full row-by-row ledger is `docs/MECHANICS.md`, with 341 mechanics from the legacy design docs: **117 ported, 78 partial and 146 missing**.
 
-In one line: **a single ship's action is playable and deep.** That covers the hull with real decks, every man a creature, the gun drill, laying, shot, wounds, boarding and hand-to-hand fighting. The first squadron command by signal works. Weather, parallax, the people's inner life (morale, meals, grog), the surgeon, and anything beyond one engagement are still missing.
+In one line: **a single ship's action is playable and deep.** That covers the hull with real decks, every man a creature, the gun drill, laying, shot, wounds, boarding and hand-to-hand fighting. The first squadron command by signal works, and the wind now drifts, gusts and comes round. Fog, squalls and rain, parallax, the people's inner life (morale, meals, grog), the surgeon, and anything beyond one engagement are still missing.
 
 Key: **have** = works in the game now; **part** = some of it, or a shallower form; **missing** = not yet.
 
@@ -57,8 +57,11 @@ Key: **have** = works in the game now; **part** = some of it, or a shallower for
 
 ## Weather
 
-- **The sea is good:** a modelled wave spectrum, tides, tidal streams, currents, a whirlpool, and ship motion (heave, pitch, roll, heel). Grounding uses depth against her draught.
-- **missing:** weather itself. **The wind is a constant vector** (a fresh breeze from SSW); it never changes. No gusts or squalls, no veering, no fog banks, no rain or cloud, no day/night beyond the clock, no barometer. Tachyon has a small `sim::weather` (gusting, veering wind and rain over one scene) that Broadside doesn't use. Visibility is a fixed 25 km haze.
+- **The sea is good:** a modelled wave spectrum, tides, tidal streams, currents, a whirlpool, and ship motion (heave, pitch, roll, heel). Grounding uses depth against her draught. The waves now build and swing round with the wind as it changes.
+- **have (new on this branch): the wind drifts, gusts and comes round.** It starts as each scenario sets it (a fresh breeze from about S by W). Its direction wanders a few degrees over minutes and its strength rises and falls. Puffs and lulls about 400 m across drift down on the ships with the wind, so ships a few cables apart feel different winds. Now and then weather passes: the first time 8 to 25 minutes in, then every half hour to two hours, the wind comes round 1.5 to 4 points over 6 to 15 minutes, mostly veering, freshening or moderating as it does, and afterwards slowly goes back toward its old quarter. The same seed gives the same wind, so tests and benches repeat.
+- **have:** the status strip has a weather row: "wind S by W, force 5, veering, freshening; a puff". The officer of the watch says in the log when the wind is veering or backing, when it has come round and how far ("The wind has veered three points, to SW: a strong breeze"), when it freshens or moderates, and when it heads your course ("The wind heads her: ... she will lie no nearer than ESE"). The SHIP panel (5) opens with the wind in full. A ship pounding on a bank is now told once in the log, not at every touch.
+- **part:** the whole sea shifts at once. There is no wind field yet with stormy and calm quarters, and no front that sweeps across the sea (ENV-02). Nobody reefs, so in a strong breeze a frigate under all plain sail makes 14 to 15 knots; squalls and over-canvassing come next (bs-012).
+- **missing:** squalls, fog banks (bs-011), rain or cloud, wind shadow of islands and ships, the land and sea breeze, day/night beyond the clock, the barometer. Visibility is a fixed 25 km haze.
 
 ## The crew model (hunger, mood, skills, fatigue and the rest)
 
@@ -76,3 +79,11 @@ Key: **have** = works in the game now; **part** = some of it, or a shallower for
 3. **Gunnery softening:** a lasting range error that the fall of shot corrects, and a tighter roll window for skilled gun captains. Keep it or soften it?
 4. **Panel order:** SIGNALS is key 4, as in the legacy design doc. Keep it, or move it to the end as 6?
 5. **CRW-19, CRW-20, DIS-03** (women aboard, superstition, drink as coping): these stay open until you give a rule.
+6. **How lively the wind is** (new): the wind first comes round 8 to 25 minutes in, then every 35 to 110 minutes, by 1.5 to 4 points; puffs add or take up to a fifth of the breeze. Keep it, make it livelier (a shift every 15 to 40 minutes, so most fights see one), or calmer?
+7. **When the wind heads you** (new): the officer of the watch says so, and if you hold the course she is taken aback and loses way. Should the quartermaster keep her full by himself (as close as she will lie), as he would if ordered "full and by"?
+
+## For Tachyon (noted, not built)
+
+Engine-general pieces found by the holiday batch, to move into Tachyon later (this batch builds nothing there):
+
+- **The wind (bs-010).** `src/weather.rs` has nothing naval in it but its words. It is a wind as a pure function of seed and time: direction wander, a breathing strength, and shifts that come round and ease back. Puffs and lulls are a field carried downwind; the only stepped state is how far that pattern has drifted. It belongs beside `sim::weather` (which only gusts the wind inside one scene, in cells a tick) as a sea-scale wind in m/s. `Weather::at(x, y)` would become the sample of a real wind field (ENV-02), and `Sea::step`, `Craft::step` and `Ballistics::step` would take it as they take the wind vector now. Beaufort's scale and the compass words for whence a wind blows would go with it.

@@ -10,6 +10,8 @@ cargo run --release                                                (from Broadsi
 cargo run --release -- --scenario action --ticks 600 --quarters --snapshot snaps/bs.html
 cargo run --release -- --scenario line --bench 600 --auto --log
 cargo run --release -- --scenario squadron --bench 600 --signal 2 --log       (signal 2 to the squadron as it begins)
+cargo run --release -- --scenario line --bench 3600 --auto --log --strip 60     (the strip's wind and weather rows every minute; seed 1805's wind veers at 10:12)
+cargo run --release -- --scenario line --bench 600 --auto --log --steady-wind   (the old constant wind, to compare)
 cargo test --release
 cargo run --release -- --demo combat              (demos: combat, boarding, line, crew, squadron, glass; also menu "Demos")
 powershell -ExecutionPolicy Bypass -File tools\make-bundle.ps1   (portable zip in dist\: exe, data, a .bat per demo, HOW TO PLAY)
@@ -31,7 +33,8 @@ src/signals.rs the code book (12 signals), the locker (a hand hoists in 8-20 s; 
 src/game.rs    the sea, ships, shot; splinters and shot wounds into bodies; dismounted guns; log; scenarios
 src/glass.rs   the glass (t) and the eye (T): first-person view held relative to her head, tilt, reticle, TAB holds a ship;
                bearings in points, aspect, range in cables; "a brig, hull up, bearing NNE, about 150 m" (tachyon::sight)
-src/screen.rs  the command screen (legacy 08_interface): ship pane, chart (her lines ahead, beams and diagonals; the line of fire; the preview), status strip ("guns on ..."), 6 panels (1 LOG 2 CREW 3 ORDERS 4 SIGNALS 5 SHIP 6 KEYS), walk/look/glass modes
+src/weather.rs the wind (ENV-01, ENV-08): a function of seed and time that drifts and breathes, comes round by points as weather passes (`Shift`, mostly veering, easing back over hours), with puffs and lulls carried downwind (`Weather::at`); `Game.wind` is the general wind, each ship sails on the wind where she is; the officer of the watch's words for it (strip, log)
+src/screen.rs  the command screen (legacy 08_interface): ship pane, chart (her lines ahead, beams and diagonals; the line of fire; the preview), status strip in three rows (conning; the weather "wind S by W, force 5, veering; a puff"; orders, "guns on ..."), 6 panels (1 LOG 2 CREW 3 ORDERS 4 SIGNALS 5 SHIP 6 KEYS), walk/look/glass modes
 src/demo.rs    the demos: scenarios set up so something happens at once, with what to look at said in the log; L gives the deck to your lieutenant (an AI captain on your ship)
 src/main.rs    menu, keys, headless --snapshot / --bench
 ```
@@ -51,6 +54,8 @@ Phase 1 playable: menu, 5 scenarios, all 7 classes, crews as creatures (capped a
 
 2026-12-20, demos for the holidays (branch `queue/broadside-demos`): six demos (`src/demo.rs`, menu "Demos: start here", `--demo <key>`), `L` hands your ship to an AI lieutenant, the CREW sheet shows watch, gun, mess, friend, grudge, temper, fear, pulse and cravings, ship data is found beside the exe (portable), and `tools/make-bundle.ps1` makes the Lavender zip. Plain status for the user: `docs/STATUS.md`.
 
+2026-12-20, weather 1 (bs-010, branch `queue/broadside-weather1`, on the demos): the wind is no longer a constant. `src/weather.rs` makes it from the seed and the clock: it begins as the scenario set it, wanders a few degrees and breathes, and now and then comes round 1.5-4 points over 6-15 minutes as weather passes (first 8-25 min in, then every 35-110 min; mostly veering; easing back toward its old quarter over hours). Puffs and lulls (400 m, ~40 s, up to 22%) drift downwind, and each ship sails on the wind where she is; the sea, shot and captains go by the general wind (`Game.wind`, set from `Game.weather` every tick: set the weather, not the vector; `Weather::steady` or `--steady-wind` for the old constant). The strip has a weather row, the SHIP panel opens with the wind in full, and the officer of the watch reports shifts, freshening and moderating, and a course the wind heads. A ship pounding on a bank is told once (`Game.ground`). Tests: `tests/weather.rs`, `tests/ground.rs`. Not yet: a regional wind field (ENV-02), squalls (bs-012), fog (bs-011); the wind itself is engine-general (noted in `docs/STATUS.md`, "For Tachyon").
+
 ## To port from the legacy game (in rough order)
 1. ~~The glass~~ done (see status), and from `21` the fall-of-shot preview on the chart and the spotter's calls (19 Dec). Left: the arc through the glass, laying for her waterline, a gun captain who allows for the roll.
 2. Signals and squadrons (`17`, `19`): done (18 Dec): the book, a hand hoisting in 8-20 s, made to one ship or the squadron, read after a delay by range and lookout (smoke stops it), ten of the twelve obeyed by AI consorts for as long as their discipline holds them, the SIGNALS panel (4), `--scenario squadron`. Left: tack and wear (5, 6, wait on SAIL-08/09), refusal, Popham's code, repeating frigates, flags drawn at the mastheads, a fleet hierarchy.
@@ -60,3 +65,4 @@ Phase 1 playable: menu, 5 scenarios, all 7 classes, crews as creatures (capped a
 6. Boarding and hand-to-hand (`13`): done to a first form (fouling, cutting free, crossing, the fight, defenders, striking, a prize crew); left: prisoners confined, a prize sailed to port, boarding nets. The magazine and fire (a powder explosion is `projectile::explode` with the engine's fire).
 7. Sail handling aloft as acted work; rigging and spar damage.
 8. The generated world: polities, ports, history (`12`), and a campaign.
+9. Weather (`09`): the wind drifts, gusts and comes round (bs-010, 20 Dec). Left: fog banks (bs-011), squalls and over-canvassing (bs-012), a regional wind field with stormy and calm quarters, wind shadow, land and sea breezes, rain, the barometer.

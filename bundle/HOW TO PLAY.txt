@@ -13,8 +13,10 @@ STARTING
 THE SCREEN
   Left:   the ship pane. Your ship from above, bow up; men, guns, hatches, sea.
           PgUp/PgDn show the other levels (gundecks, orlop, hold).
-  Right:  the CHART (north up), then the status strip (time, heading, wind, sail),
-          then one of six panels: 1 LOG, 2 CREW, 3 ORDERS, 4 SIGNALS, 5 SHIP, 6 KEYS.
+  Right:  the CHART (north up), then the status strip: time, heading, speed and the
+          wind on her; the weather ("wind S by W, force 5, veering; a puff"); her
+          orders and sail. Then one of six panels: 1 LOG, 2 CREW, 3 ORDERS,
+          4 SIGNALS, 5 SHIP, 6 KEYS.
   Glyphs: @ you; & officers; g gun captains; t topmen; x marines;
           b bosun's and carpenter's mates; , boys; o the rest.
 
@@ -49,6 +51,10 @@ THE DEMOS: what to look at
       gun's step), the line of fire on the chart, the fall of shot called in the
       log ("Short, about 240 m") and the guns walking their fire onto her.
       Try p (shot preview), t then Tab (the glass on her), L to take command.
+      The wind is alive: it drifts, puffs and lulls come down on you, and in
+      the first half hour it comes round a couple of points (in this demo from
+      about 10:12: the strip says "veering", the log says how far). Press . to
+      speed time up.
   2 Boarding
       Two brigs fouled rail to rail; boarders away on both sides. Watch men cross
       at the rail, cutlass, pike and pistol on both decks, the defenders' bill
@@ -71,5 +77,6 @@ THE DEMOS: what to look at
       Tab for the cutter, T to look by eye, Esc to put it down.
 
 NOT IN THIS BUILD
-  Weather (the wind never changes), the parallax view, meals and grog, morale,
-  the surgeon, tacking as an evolution, a campaign. See STATUS.md.
+  Fog, squalls and rain (the wind drifts, gusts and comes round, but nobody
+  reefs), the parallax view, meals and grog, morale, the surgeon, tacking as
+  an evolution, a campaign. See STATUS.md.

@@ -79,6 +79,7 @@ impl Demo {
                 "DEMO. Your first lieutenant has the deck and fights her (L: you take it).",
                 "Look at: the gun crews on the ship pane working the nine-step drill (ORDERS, 3: each gun's step).",
                 "Look at: the chart, her line of fire (+) and the fall of shot called in the log (over, short, to the left).",
+                "Look at: the strip under the chart: the wind drifts and gusts (a puff, a lull) and now and then comes round; the log says when.",
                 "Try: p asks a gun captain where his shot would fall; t takes up the glass, Tab holds her; space pauses; . faster.",
             ],
             Demo::Boarding => &[

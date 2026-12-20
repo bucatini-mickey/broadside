@@ -5,7 +5,8 @@
 //! | her own grid, bow up,   |  the sea round her, north up      |
 //! | at the level you look   +-----------------------------------+
 //! | at, with her people at  | status: time, heading in points,  |
-//! | their work              | log, wind, sail, quarters         |
+//! | their work              | log, the wind on her; the weather |
+//! |                         | (veering, a puff); sail, quarters |
 //! |                         | 1 LOG 2 CREW 3 ORDERS 4 SIGNALS 5 SHIP 6 KEYS|
 //! |                         |   one panel, the full width       |
 //! +-------------------------+-----------------------------------+
@@ -19,6 +20,7 @@ use crate::game::Game;
 use crate::glass::{self, Glass};
 use crate::ship::{wrap, Fire, Ship};
 use crate::signals::{self, Addressee, Request};
+use crate::weather;
 use std::f32::consts::{PI, TAU};
 use tachyon::ballistics::{Placement, V3};
 use tachyon::craft;
@@ -191,10 +193,7 @@ pub fn points(h: f32) -> &'static str {
 
 /// Beaufort's words for a wind of `ms` metres a second.
 pub fn beaufort(ms: f32) -> &'static str {
-    const B: [(f32, &str); 12] = [
-        (0.5, "calm"), (1.6, "light air"), (3.4, "light breeze"), (5.5, "gentle breeze"), (8.0, "moderate breeze"), (10.8, "fresh breeze"), (13.9, "strong breeze"), (17.2, "near gale"), (20.8, "gale"), (24.5, "strong gale"), (28.5, "storm"), (99.0, "hurricane"),
-    ];
-    B.iter().find(|(v, _)| ms < *v).map(|(_, s)| *s).unwrap_or("hurricane")
+    weather::BEAUFORT[weather::force(ms) as usize].1
 }
 
 /// Where the wind is coming from relative to her: "on the larboard quarter".
@@ -238,9 +237,9 @@ pub fn draw(f: &mut Frame, g: &Game, ui: &mut Ui) {
     draw_ship_pane(f, g, ui, ship_r);
     let chart_in = panel(f, Rect::new(right_x, 0, right_w, chart_h), &format!("CHART  {:.0} m a cell", ui.mpc), &t);
     draw_chart(f, g, ui, chart_in);
-    let strip = Rect::new(right_x, chart_h, right_w, 2);
+    let strip = Rect::new(right_x, chart_h, right_w, STRIP_ROWS);
     draw_strip(f, g, strip, &t);
-    let tabs_y = chart_h + 2;
+    let tabs_y = chart_h + STRIP_ROWS;
     let active = PANELS.iter().position(|p| *p == panel_name(ui.panel)).unwrap_or(0);
     tabs(f, right_x + 1, tabs_y, right_w - 2, &PANELS, active, &t);
     let body = panel(f, Rect::new(right_x, tabs_y + 1, right_w, h - foot - tabs_y - 1), "", &t);
@@ -494,23 +493,39 @@ fn draw_chart(f: &mut Frame, g: &Game, ui: &Ui, area: Rect) {
     }
 }
 
+/// The status strip's rows: conning (time, heading, speed, the wind on her), the weather, the orders.
+pub const STRIP_ROWS: i32 = 3;
+
+/// The weather row of the status strip: the wind as the officer of the watch has it, what it is
+/// doing, and the puff or lull on her now: "wind S by W, force 5, veering; a puff" (ENV-01, ENV-08).
+pub fn weather_line(g: &Game) -> String {
+    let you = g.you();
+    g.weather.words(g.weather.at(you.craft.x, you.craft.y))
+}
+
+/// The conning row of the status strip: the time, her heading in points, her speed, and the wind
+/// she feels (puffs and all) in Beaufort's words and relative to her: "10:19  SE by E 121  1.4 kn
+/// fresh breeze on the starboard beam".
+pub fn conning_line(g: &Game) -> String {
+    let you = g.you();
+    let here = g.weather.at(you.craft.x, you.craft.y);
+    format!(
+        "{}  {} {:03.0}  {:.1} kn  {} {}",
+        weather::clock(g.time),
+        points(you.craft.heading),
+        you.craft.heading.rem_euclid(TAU).to_degrees(),
+        you.craft.speed() * 1.944,
+        beaufort(here.0.hypot(here.1)),
+        wind_on(you.craft.heading, here)
+    )
+}
+
 fn draw_strip(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
     let you = g.you();
     f.fill(r, Cell::new(' ', t.text, Rgb(20, 24, 32)));
     let bg = Rgb(20, 24, 32);
-    let h = (g.time / 3600.0) % 24.0;
-    let ws = g.wind.0.hypot(g.wind.1);
-    let line1 = format!(
-        " {:02}:{:02}  {} {:03.0}  {:.1} kn  {} {}",
-        h as u32,
-        (h.fract() * 60.0) as u32,
-        points(you.craft.heading),
-        you.craft.heading.rem_euclid(TAU).to_degrees(),
-        you.craft.speed() * 1.944,
-        beaufort(ws),
-        wind_on(you.craft.heading, g.wind)
-    );
-    f.text_clip(r.x, r.y, r.w, &line1, t.title, bg);
+    f.text_clip(r.x, r.y, r.w, &format!(" {}", conning_line(g)), t.title, bg);
+    f.text_clip(r.x, r.y + 1, r.w, &format!(" {}", weather_line(g)), weather::SKY, bg);
     let course = you.orders.course.map(|c| format!("course {} {:03.0}", points(c), c.rem_euclid(TAU).to_degrees())).unwrap_or("helm lashed".into());
     let q = if you.orders.quarters { "AT QUARTERS" } else { "stood down" };
     let fire = match you.orders.fire {
@@ -519,8 +534,8 @@ fn draw_strip(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
         Fire::Broadside(_) => "broadside!",
     };
     let on = guns_on(g).map(|s| format!("  guns on {s}")).unwrap_or_default();
-    let line2 = format!(" {course}{on}  {} ({:.0}%)  {q}, {fire}  heel {:+.0}", sail_words(you.orders.sail), you.set * 100.0, you.craft.roll.to_degrees());
-    f.text_clip(r.x, r.y + 1, r.w, &line2, if you.orders.quarters { t.warn } else { t.text }, bg);
+    let line3 = format!(" {course}{on}  {} ({:.0}%)  {q}, {fire}  heel {:+.0}", sail_words(you.orders.sail), you.set * 100.0, you.craft.roll.to_degrees());
+    f.text_clip(r.x, r.y + 2, r.w, &line3, if you.orders.quarters { t.warn } else { t.text }, bg);
 }
 
 fn draw_log(f: &mut Frame, g: &Game, ui: &Ui, r: Rect) {
@@ -815,8 +830,37 @@ fn draw_signals(f: &mut Frame, g: &Game, ui: &Ui, r: Rect) {
     }
 }
 
+/// "veering and freshening" -> "Veering and freshening".
+fn capitalise(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+}
+
+/// The wind in full, for the SHIP panel: the general wind, what it is doing, and what she feels
+/// (ENV-01, ENV-08): "Wind S by W, a fresh breeze (force 5, 17 kn); at her 19 kn. Veering."
+pub fn wind_report(g: &Game) -> String {
+    let w = &g.weather;
+    let here = w.at(g.you().craft.x, g.you().craft.y);
+    let doing = w.trend_words();
+    format!(
+        "Wind {}, a {} (force {}, {:.0} kn); at her {:.0} kn. {}.",
+        points(w.from),
+        beaufort(w.speed),
+        weather::force(w.speed),
+        w.speed * 1.944,
+        here.0.hypot(here.1) * 1.944,
+        if doing.is_empty() { "Holding steady".to_string() } else { capitalise(&doing.join(" and ")) }
+    )
+}
+
 fn draw_ship_info(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
     let mut lines: Vec<(String, Rgb)> = Vec::new();
+    // The wind and the sea first, so that a long list of ships does not push them off the panel.
+    lines.push((wind_report(g), weather::SKY));
+    let st = g.sea.state();
+    let (rising, springs) = g.sea.tide_phase();
+    lines.push((format!("Sea {:.1} m, {:.0} s; swell {:.1} m. Tide {:+.1} m and {} ({:.0}% springs).", st.hs, st.tp, st.swell_hs, g.sea.tide(), if rising { "rising" } else { "falling" }, springs * 100.0), t.text));
+    lines.push((String::new(), t.text));
     for (i, s) in g.ships.iter().enumerate() {
         let c = &s.class;
         let who = if i == 0 { "Yours".to_string() } else { format!("{}", g.cultures[s.faction as usize].adjective) };
@@ -834,9 +878,6 @@ fn draw_ship_info(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
         }
         lines.push((String::new(), t.text));
     }
-    let st = g.sea.state();
-    let (rising, springs) = g.sea.tide_phase();
-    lines.push((format!("Sea {:.1} m, {:.0} s; swell {:.1} m. Tide {:+.1} m and {} ({:.0}% springs).", st.hs, st.tp, st.swell_hs, g.sea.tide(), if rising { "rising" } else { "falling" }, springs * 100.0), t.text));
     for (k, (s, c)) in lines.iter().take(r.h as usize).enumerate() {
         f.text_clip(r.x, r.y + k as i32, r.w, s, *c, t.bg);
     }

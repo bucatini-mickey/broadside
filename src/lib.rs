@@ -12,6 +12,7 @@
 //! - `ship`: a ship in commission: orders, helm, sail, quarters, guns
 //! - `ai`: captains for the ships you don't command
 //! - `game`: the world at sea, shot and its consequences, scenarios
+//! - `weather`: the wind that drifts, gusts and comes round as weather passes (deterministic from the seed)
 //! - `signals`: the code book of numbered signals, and the locker that hoists, addresses and reads them
 //! - `contacts`: what a ship knows of the others (seen, hull down, lost)
 //! - `glass`: a first-person look along a bearing, and the words for what is seen
@@ -34,3 +35,4 @@ pub mod melee;
 pub mod screen;
 pub mod signals;
 pub mod ship;
+pub mod weather;
