@@ -256,12 +256,20 @@ pub fn parse(key: &str, text: &str) -> Result<ShipClass, String> {
 }
 
 /// Where the ship data lives: next to the executable's crate.
+/// Where the ship classes are: beside the executable first (a portable copy of
+/// the game: `broadside.exe` with `data/ships/` next to it), then the folder it
+/// was started from, then the source tree it was built from.
 pub fn data_dir() -> PathBuf {
-    let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("data").join("ships");
-    if here.exists() {
-        return here;
+    if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.join("data").join("ships"))) {
+        if dir.is_dir() {
+            return dir;
+        }
     }
-    PathBuf::from("data/ships")
+    let cwd = PathBuf::from("data/ships");
+    if cwd.is_dir() {
+        return cwd;
+    }
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("data").join("ships")
 }
 
 /// Every ship class, smallest first.

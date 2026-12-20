@@ -1,0 +1,206 @@
+//! Demos: the scenarios set up so something worth seeing happens at once, with
+//! a few lines in the log saying what to look at. Started from the menu
+//! ("Demos") or the command line (`--demo combat`); the launcher `.bat` files in
+//! a portable copy call the latter.
+//!
+//! Nothing here is a new mechanic: a demo is a scenario, some orders already
+//! given, a panel or a mode chosen, and, where you would only be watching, your
+//! first lieutenant in command (`L` takes the deck back).
+
+use crate::ai::Captain;
+use crate::crew::Role;
+use crate::game::{Game, Scenario};
+use crate::glass::{self, Glass};
+use crate::screen::{Mode, Panel, Ui};
+use crate::ship::Fire;
+use tachyon::prelude::Rgb;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Demo {
+    /// Two frigates engage: the drill, laying, the fall of shot, damage.
+    Combat,
+    /// Two brigs fouled rail to rail: boarders away, hand-to-hand, the turn-out bill.
+    Boarding,
+    /// Two 74s: three levels of guns fought by six hundred men.
+    Line,
+    /// A frigate on passage: the watches, the quarter bill, every man's sheet.
+    Crew,
+    /// Your sloop and two brigs against two brigs: command by signal.
+    Squadron,
+    /// A sloop sights a brig and a cutter: the glass.
+    Glass,
+}
+
+pub const DEMOS: [Demo; 6] = [Demo::Combat, Demo::Boarding, Demo::Line, Demo::Crew, Demo::Squadron, Demo::Glass];
+
+impl Demo {
+    /// The word for it on the command line (`--demo combat`).
+    pub fn key(self) -> &'static str {
+        match self {
+            Demo::Combat => "combat",
+            Demo::Boarding => "boarding",
+            Demo::Line => "line",
+            Demo::Crew => "crew",
+            Demo::Squadron => "squadron",
+            Demo::Glass => "glass",
+        }
+    }
+
+    pub fn from_key(k: &str) -> Option<Demo> {
+        DEMOS.iter().copied().find(|d| d.key() == k)
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Demo::Combat => "Combat: a frigate duel",
+            Demo::Boarding => "Combat: boarding",
+            Demo::Line => "Combat: 74 against 74",
+            Demo::Crew => "The ship and her people",
+            Demo::Squadron => "Commanding a squadron",
+            Demo::Glass => "The glass",
+        }
+    }
+
+    pub fn blurb(self) -> &'static str {
+        match self {
+            Demo::Combat => "Two 38-gun frigates. You are at quarters, the mark named and the guns firing as they bear; your first lieutenant has the deck (L to take it).",
+            Demo::Boarding => "Two brigs, fouled rail to rail. Your boarders are away: cutlass, pike and pistol, the enemy's bill turning out, until one deck is lost.",
+            Demo::Line => "A 74 against a 74, at quarters. Look below (PgDn) at the lower gundeck, its crews working the drill out of sight of the sea.",
+            Demo::Crew => "A frigate on passage at 11:57, the larboard watch below in their hammocks. At noon the watch changes; beat to quarters (b) and watch the bill.",
+            Demo::Squadron => "Your sloop and two brigs against two brigs. The SIGNALS panel is open: make No. 2 (form line), then No. 1 (engage).",
+            Demo::Glass => "Your sloop sights a brig and a cutter. The glass is up and held on the brig: Tab for the next ship, arrows to sweep, Esc to put it down.",
+        }
+    }
+
+    /// What to look at, said in the log as the demo begins.
+    pub fn look_at(self) -> &'static [&'static str] {
+        match self {
+            Demo::Combat => &[
+                "DEMO. Your first lieutenant has the deck and fights her (L: you take it).",
+                "Look at: the gun crews on the ship pane working the nine-step drill (ORDERS, 3: each gun's step).",
+                "Look at: the chart, her line of fire (+) and the fall of shot called in the log (over, short, to the left).",
+                "Try: p asks a gun captain where his shot would fall; t takes up the glass, Tab holds her; space pauses; . faster.",
+            ],
+            Demo::Boarding => &[
+                "DEMO. You are fouled with the enemy brig and your boarders are away (B calls them back); hers come too.",
+                "Look at: the ship pane, your men crossing at the rail and the fight on her deck; her bill turning out to repel.",
+                "Look at: CREW (2): who is across, who is hurt; the log names the fallen, who broke and ran, the worst wounds.",
+                "When a deck is lost her captain strikes, and the game ends. Your lieutenant has the deck if she cuts free (L). Space pauses; , slower.",
+            ],
+            Demo::Line => &[
+                "DEMO. Your first lieutenant has the deck (L: you take it). The view is the lower gundeck: PgUp/PgDn change level.",
+                "Look at: the gun crews below working by lantern; men hurt by splinters; dismounted guns (ORDERS, 3).",
+                "Try: t for the glass; 5 for both ships' state (water in her, guns, men); . for faster time.",
+            ],
+            Demo::Crew => &[
+                "DEMO. A frigate on passage. The CREW panel (2) lists every man: role, state, fifteen skills (0-9).",
+                "Look at: up/down picks a man; his sheet shows his watch, gun, mess, friend, grudges, temper, fear and pulse. Enter finds him aboard.",
+                "At noon (12:00) the watch changes: the watch below turns out of the hammocks and the other goes below.",
+                "Try: b beats to quarters and every man runs to his station; PgUp/PgDn levels; l to look at anything; m to walk the decks as the captain.",
+            ],
+            Demo::Squadron => &[
+                "DEMO. The SIGNALS panel (4) is open. up/down chooses a signal, left/right to whom, Enter makes it.",
+                "Try: No. 2 (form line) to the squadron, then No. 1 (engage); No. 8 asks a ship to report her damage.",
+                "Look at: a hand bends the flags on (8-20 s), each consort's lookout reads them by range (log), and her captain acts by his discipline.",
+                "Try: b to beat to quarters, n to name a mark, f to fire as they bear; L lets your lieutenant fight your own ship.",
+            ],
+            Demo::Glass => &[
+                "DEMO. The glass is up and held on the brig. Arrows sweep and tilt; + and - the field; f dead ahead.",
+                "Look at: hull, masts and canvas; she drops below the horizon by range; the report says what she is, her bearing in points and range.",
+                "Try: Tab holds the next ship; T looks by eye (70 deg); Esc puts the glass down and the chart shows where it was pointed.",
+            ],
+        }
+    }
+}
+
+/// Where the combat demos put the enemy, from you (metres east, south).
+const CLOSE: (f32, f32) = (480.0, -500.0);
+
+/// Give the deck to a lieutenant (or, with none, to the captain's own judgement):
+/// an AI captain who works your ship through the same orders you would give.
+pub fn lieutenant(g: &mut Game, on: bool) {
+    if !on {
+        g.captains[0] = None;
+        return;
+    }
+    let you = &g.ships[0];
+    let p = you.people.iter().find(|p| p.role == Role::Lieutenant).unwrap_or(&you.people[0]);
+    g.captains[0] = Some(Captain::from(p));
+}
+
+/// The scenario for a demo, set up and ready to play.
+pub fn setup(d: Demo, seed: u64) -> (Game, Ui) {
+    let mut g = match d {
+        Demo::Combat => Game::new(Scenario::FrigateDuel, seed),
+        Demo::Boarding => Game::new(Scenario::Action, seed),
+        Demo::Line => Game::new(Scenario::TheLine, seed),
+        Demo::Crew => {
+            let classes = crate::data::load_all();
+            let i = classes.iter().position(|c| c.key == "frigate_38").unwrap_or(0);
+            Game::new_at(Scenario::FreeSailing(i), seed, 11.0 + 57.0 / 60.0)
+        }
+        Demo::Squadron => Game::new(Scenario::Squadron, seed),
+        Demo::Glass => Game::new(Scenario::Odds, seed),
+    };
+    let mut ui = Ui::new(&g);
+    match d {
+        Demo::Combat | Demo::Line => {
+            // Bring the enemy in to about 700 m on the starboard bow, on a converging course, so the guns speak within a minute or two.
+            let (x, y) = (g.ships[0].craft.x, g.ships[0].craft.y);
+            g.ships[1].craft.x = x + CLOSE.0;
+            g.ships[1].craft.y = y + CLOSE.1;
+            let you = &mut g.ships[0];
+            you.orders.quarters = true;
+            you.orders.target = Some(1);
+            you.orders.fire = Fire::AtWill;
+            lieutenant(&mut g, true);
+            if d == Demo::Line {
+                let you = g.you();
+                ui.level = you.layout.deck_z - you.class.gundecks().len() as i32;
+            }
+        }
+        Demo::Boarding => {
+            // As `--alongside` does headless: the two brigs rail to rail, closing slowly, so they foul.
+            let (x, y) = (g.ships[0].craft.x, g.ships[0].craft.y);
+            for s in g.ships.iter_mut().take(2) {
+                s.orders.sail = 0.0;
+                s.orders.course = None;
+                s.craft.heading = 0.0;
+                s.craft.vx = 0.0;
+                s.craft.vy = 0.0;
+                s.craft.yaw_rate = 0.0;
+            }
+            g.ships[1].craft.x = x + 11.0;
+            g.ships[1].craft.y = y;
+            g.ships[1].craft.vx = -0.5;
+            // The order means nothing until she is fouled (it is cleared on a ship that is clear), so let them meet first.
+            for _ in 0..40 {
+                if !g.fouls.is_empty() {
+                    break;
+                }
+                g.tick();
+            }
+            g.ships[0].orders.boarders_away = true;
+            // Once they part (her captain cuts free when beaten), your lieutenant fights the guns.
+            lieutenant(&mut g, true);
+            ui.panel = Panel::Log;
+        }
+        Demo::Crew => ui.panel = Panel::Crew,
+        Demo::Squadron => ui.panel = Panel::Signals,
+        Demo::Glass => {
+            ui.mode = Mode::Glass;
+            ui.glass = Glass::new(true);
+            ui.glass.hold = Some(1);
+            ui.glass.follow(&g);
+        }
+    }
+    for line in d.look_at() {
+        g.say(*line, Rgb(150, 220, 150));
+    }
+    if d == Demo::Glass {
+        for line in glass::report(&g, &ui.glass) {
+            g.say(line, Rgb(236, 222, 180));
+        }
+    }
+    (g, ui)
+}

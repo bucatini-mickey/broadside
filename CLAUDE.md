@@ -11,6 +11,8 @@ cargo run --release -- --scenario action --ticks 600 --quarters --snapshot snaps
 cargo run --release -- --scenario line --bench 600 --auto --log
 cargo run --release -- --scenario squadron --bench 600 --signal 2 --log       (signal 2 to the squadron as it begins)
 cargo test --release
+cargo run --release -- --demo combat              (demos: combat, boarding, line, crew, squadron, glass; also menu "Demos")
+powershell -ExecutionPolicy Bypass -File tools\make-bundle.ps1   (portable zip in dist\: exe, data, a .bat per demo, HOW TO PLAY)
 ```
 Scenarios: action (brig v brig), frigates, odds (sloop v brig + cutter), squadron (your sloop and two brigs v two brigs, consorts commanded by signal), line (74 v 74), free (`--class <key>`).
 
@@ -30,6 +32,7 @@ src/game.rs    the sea, ships, shot; splinters and shot wounds into bodies; dism
 src/glass.rs   the glass (t) and the eye (T): first-person view held relative to her head, tilt, reticle, TAB holds a ship;
                bearings in points, aspect, range in cables; "a brig, hull up, bearing NNE, about 150 m" (tachyon::sight)
 src/screen.rs  the command screen (legacy 08_interface): ship pane, chart (her lines ahead, beams and diagonals; the line of fire; the preview), status strip ("guns on ..."), 6 panels (1 LOG 2 CREW 3 ORDERS 4 SIGNALS 5 SHIP 6 KEYS), walk/look/glass modes
+src/demo.rs    the demos: scenarios set up so something happens at once, with what to look at said in the log; L gives the deck to your lieutenant (an AI captain on your ship)
 src/main.rs    menu, keys, headless --snapshot / --bench
 ```
 
@@ -45,6 +48,8 @@ Phase 1 playable: menu, 5 scenarios, all 7 classes, crews as creatures (capped a
 2026-10-19, the glass: `t`/`T` take up the glass (7 deg, x10) or look by eye (70 deg); arrows sweep a quarter-field and tilt (-20..+40 deg), `+`/`-` the field, `f` dead ahead, `TAB` holds the next ship in sight (nearest first) and follows her, Esc puts it down. The pane shows sea, land (`sight::ground_bands`), ships (hull band, masts, canvas if set; hidden below the horizon by `sight::look`; your own ship left out), a reticle on the horizontal and a compass foot; the chart marks the field; the LOG panel carries the report. Snapshot: `--glass` or `--eye` (held on ship 1, or `--rel <deg>` off her head). Not yet: raising the glass taking time, lookouts reporting with their own accuracy, the fall-of-shot preview (`p`), weather to windward.
 
 2026-12-19: the helm bug is fixed (fore-and-aft sails were sheeted from the wrong angle, so the cutter and gunboat made no way; `tests/helm.rs`). Gunnery has its spotter: `p` (at quarters, mark named) asks the gun captain where his ball would go (track and splash on the chart, his spread by skill); every volley's fall is called ("Fall of shot: Short, about 2 cables, and to the right of her") and the gun captains walk their fire onto her by the call; the range a battery reckons for a mark is now a lasting error until corrected; fire as they bear waits for her to be level, nearer level the better the gun captain. The chart dots her line ahead, beams and diagonals and runs a line of fire to the mark; the status strip says "guns on ...". A dull signal midshipman may take a hoist for its look-alike. A ship that has struck with boarders on her deck is taken as a prize (a prize crew in charge, the rest of the boarders called home, she keeps station on her captor), and an AI captain no longer cuts free and leaves his boarders on her deck.
+
+2026-12-20, demos for the holidays (branch `queue/broadside-demos`): six demos (`src/demo.rs`, menu "Demos: start here", `--demo <key>`), `L` hands your ship to an AI lieutenant, the CREW sheet shows watch, gun, mess, friend, grudge, temper, fear, pulse and cravings, ship data is found beside the exe (portable), and `tools/make-bundle.ps1` makes the Lavender zip. Plain status for the user: `docs/STATUS.md`.
 
 ## To port from the legacy game (in rough order)
 1. ~~The glass~~ done (see status), and from `21` the fall-of-shot preview on the chart and the spotter's calls (19 Dec). Left: the arc through the glass, laying for her waterline, a gun captain who allows for the roll.

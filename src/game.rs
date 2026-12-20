@@ -103,13 +103,18 @@ fn depth(x: f32, y: f32) -> f32 {
 
 impl Game {
     pub fn new(scenario: Scenario, seed: u64) -> Game {
+        Game::new_at(scenario, seed, 10.0)
+    }
+
+    /// A scenario beginning at a given hour of the day (the demos use it to show a change of watch).
+    pub fn new_at(scenario: Scenario, seed: u64, hour: f64) -> Game {
         let classes = data::load_all();
         let class = |k: &str| classes.iter().find(|c| c.key == k).cloned().unwrap_or_else(|| classes[0].clone());
         let settings = SeaSettings { res: 16.0, tide_range: 2.0, tidal_stream: (0.4, -0.2), steady: (0.05, 0.0), eddy_threshold: 0.8, seed: seed as u32, ..Default::default() };
         let mut sea = Sea::new(512, 512, settings, depth);
         sea.add_whirlpool(Whirlpool::new(4800.0, 2600.0, 40.0, 3.0, 1.0));
         let wind = (2.0, -8.5);
-        sea.set_time(10.0 * 3600.0);
+        sea.set_time(hour * 3600.0);
         sea.settle(wind);
         let cultures = vec![Culture::new(seed.wrapping_mul(31) + 1), Culture::new(seed.wrapping_mul(31) + 2)];
         let mut g = Game {
@@ -123,7 +128,7 @@ impl Game {
             wind,
             cultures,
             rng: Rng::new(seed),
-            time: 10.0 * 3600.0,
+            time: hour * 3600.0,
             over: None,
             classes: classes.clone(),
             fouls: Vec::new(),

@@ -16,12 +16,14 @@
 //! - `contacts`: what a ship knows of the others (seen, hull down, lost)
 //! - `glass`: a first-person look along a bearing, and the words for what is seen
 //! - `screen`: the command screen
+//! - `demo`: the demos, scenarios set up so something worth seeing happens at once
 
 pub mod ai;
 pub mod board;
 pub mod contacts;
 pub mod crew;
 pub mod data;
+pub mod demo;
 pub mod drill;
 pub mod fall;
 pub mod foul;

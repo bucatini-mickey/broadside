@@ -6,12 +6,15 @@
 //!
 //! Scenarios: action, frigates, odds, squadron, line, free (a brig; --class <key> for another).
 //! `--signal <n>` makes signal number n to the squadron as the bench begins (`--panel signals` shows it).
+//! `--demo <combat|boarding|line|crew|squadron|glass>` starts a demo (`broadside::demo`); with
+//! `--bench` or `--snapshot` it runs that demo headless.
 
 
 use broadside::game::{Game as World_, Scenario, SECS};
 use broadside::glass::{self, Glass};
 use broadside::signals::{self, Addressee, Request};
-use broadside::{ai, data, fall, screen};
+use broadside::{ai, data, demo, fall, screen};
+use broadside::demo::{Demo, DEMOS};
 use broadside::screen::{Mode, Panel, Ui};
 use broadside::ship::Fire;
 use std::io;
@@ -30,6 +33,7 @@ const TITLE: [&str; 6] = [
 
 enum State {
     Menu,
+    Demos,
     Ships,
     Help,
     Playing,
@@ -38,6 +42,7 @@ enum State {
 struct App {
     state: State,
     menu: Menu,
+    demos: Menu,
     ships: Menu,
     game: Option<World_>,
     ui: Option<Ui>,
@@ -49,6 +54,7 @@ struct App {
 
 fn main_menu() -> Menu {
     Menu::new(vec![
+        ("Demos: start here".into(), "Combat, boarding, a 74's lower gundeck, the ship and her people, a squadron by signal, the glass: each set up so something happens at once, and the log says what to look at.".into()),
         ("Single action: brig against brig".into(), "Two 14-gun brigs off an island, a fresh breeze from the south-west. Beat to quarters, close her, and fight her guns with yours.".into()),
         ("Frigate duel".into(), "Two 38-gun frigates, 284 men apiece: the classic single-ship action of the age.".into()),
         ("Against the odds".into(), "Your 18-gun sloop against a brig and a cutter that mean to take you between them.".into()),
@@ -64,7 +70,8 @@ impl App {
     fn new(seed: u64) -> App {
         let classes = data::load_all();
         let ships = Menu::new(classes.iter().map(|c| (format!("{} ({})", c.name, c.rate), format!("{:.1} m, {} guns, {} men. {}", c.length_m, c.total_guns(), c.max_crew, c.notes))).collect());
-        App { state: State::Menu, menu: main_menu(), ships, game: None, ui: None, paused: false, speed: 2.0, theme: Theme::default(), seed }
+        let demos = Menu::new(DEMOS.iter().map(|d| (d.title().to_string(), d.blurb().to_string())).collect());
+        App { state: State::Menu, menu: main_menu(), demos, ships, game: None, ui: None, paused: false, speed: 2.0, theme: Theme::default(), seed }
     }
 
     fn start(&mut self, s: Scenario) {
@@ -73,6 +80,16 @@ impl App {
         self.game = Some(g);
         self.state = State::Playing;
         self.paused = false;
+        self.seed = self.seed.wrapping_add(1);
+    }
+
+    fn start_demo(&mut self, d: Demo) {
+        let (g, ui) = demo::setup(d, self.seed);
+        self.ui = Some(ui);
+        self.game = Some(g);
+        self.state = State::Playing;
+        self.paused = false;
+        self.speed = 2.0;
         self.seed = self.seed.wrapping_add(1);
     }
 
@@ -278,6 +295,12 @@ impl App {
             Key::Char(',') => self.speed = (self.speed / 2.0).max(0.5),
             Key::Char('.') => self.speed = (self.speed * 2.0).min(32.0),
             Key::Char('S') => ui.confirm_strike = true,
+            Key::Char('L') => {
+                let on = g.captains[0].is_none();
+                demo::lieutenant(g, on);
+                let line = if on { "Your first lieutenant has the deck: he fights her by his own judgement (L to take it back)." } else { "You have the deck." };
+                g.say(line, Rgb(150, 220, 150));
+            }
             Key::Esc => ui.mode = Mode::Command,
             _ => {}
         }
@@ -297,14 +320,20 @@ impl tachyon::app::Game for App {
     fn on_key(&mut self, k: KeyEvent) -> Flow {
         match self.state {
             State::Menu => match self.menu.key(&k) {
-                Pick::Chosen(0) => self.start(Scenario::Action),
-                Pick::Chosen(1) => self.start(Scenario::FrigateDuel),
-                Pick::Chosen(2) => self.start(Scenario::Odds),
-                Pick::Chosen(3) => self.start(Scenario::Squadron),
-                Pick::Chosen(4) => self.start(Scenario::TheLine),
-                Pick::Chosen(5) => self.state = State::Ships,
-                Pick::Chosen(6) => self.state = State::Help,
-                Pick::Chosen(7) | Pick::Back => return Flow::Quit,
+                Pick::Chosen(0) => self.state = State::Demos,
+                Pick::Chosen(1) => self.start(Scenario::Action),
+                Pick::Chosen(2) => self.start(Scenario::FrigateDuel),
+                Pick::Chosen(3) => self.start(Scenario::Odds),
+                Pick::Chosen(4) => self.start(Scenario::Squadron),
+                Pick::Chosen(5) => self.start(Scenario::TheLine),
+                Pick::Chosen(6) => self.state = State::Ships,
+                Pick::Chosen(7) => self.state = State::Help,
+                Pick::Chosen(8) | Pick::Back => return Flow::Quit,
+                _ => {}
+            },
+            State::Demos => match self.demos.key(&k) {
+                Pick::Chosen(i) => self.start_demo(DEMOS[i.min(DEMOS.len() - 1)]),
+                Pick::Back => self.state = State::Menu,
                 _ => {}
             },
             State::Ships => match self.ships.key(&k) {
@@ -326,10 +355,12 @@ impl tachyon::app::Game for App {
                     screen::draw(f, g, ui);
                     if self.paused {
                         f.text(1, f.height() - 3, " PAUSED - space to resume ", t.pick_fg, t.pick_bg);
+                    } else if g.captains.first().is_some_and(|c| c.is_some()) {
+                        f.text(1, f.height() - 3, " Your lieutenant has the deck - L to take it ", t.pick_fg, t.pick_bg);
                     }
                 }
             }
-            State::Menu | State::Ships | State::Help => {
+            State::Menu | State::Demos | State::Ships | State::Help => {
                 f.clear(t.bg);
                 let w = f.width();
                 for (k, l) in TITLE.iter().enumerate() {
@@ -344,6 +375,10 @@ impl tachyon::app::Game for App {
                     State::Menu => {
                         let inner = panel(f, r, "Choose", &t);
                         self.menu.draw(f, inner, &t);
+                    }
+                    State::Demos => {
+                        let inner = panel(f, r, "Demos: choose one (Esc back; q in a demo returns here)", &t);
+                        self.demos.draw(f, inner, &t);
                     }
                     State::Ships => {
                         let inner = panel(f, r, "Free sailing: choose your ship (Esc back)", &t);
@@ -392,11 +427,24 @@ fn main() -> io::Result<()> {
     let arg = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
     let flag = |name: &str| args.iter().any(|a| a == name);
     let seed: u64 = arg("--seed").and_then(|s| s.parse().ok()).unwrap_or(1805);
+    let the_demo = match arg("--demo") {
+        Some(k) => match Demo::from_key(&k) {
+            Some(d) => Some(d),
+            None => {
+                eprintln!("No demo called {k:?}. The demos: {}", DEMOS.iter().map(|d| d.key()).collect::<Vec<_>>().join(", "));
+                std::process::exit(2);
+            }
+        },
+        None => None,
+    };
 
     if let Some(n) = arg("--bench").and_then(|s| s.parse::<u32>().ok()) {
         let s = scenario_from(&arg("--scenario").unwrap_or_default(), arg("--class").as_deref());
         let t = Instant::now();
-        let mut g = World_::new(s, seed);
+        let mut g = match &the_demo {
+            Some(d) => demo::setup(*d, seed).0,
+            None => World_::new(s, seed),
+        };
         if flag("--auto") {
             g.captains[0] = Some(ai::Captain::from(&g.ships[0].people[0]));
         }
@@ -416,7 +464,8 @@ fn main() -> io::Result<()> {
             g.ships[1].craft.vx = -0.5;
             g.captains[1] = Some(ai::Captain::from(&g.ships[1].people[0]));
         }
-        println!("{} built in {:.0} ms; {} creatures aboard", s.title(), t.elapsed().as_secs_f64() * 1000.0, g.ships.iter().map(|s| s.craft.scene.life.creatures.len()).sum::<usize>());
+        let title = the_demo.map(|d| format!("Demo: {}", d.title())).unwrap_or_else(|| s.title());
+        println!("{title} built in {:.0} ms; {} creatures aboard", t.elapsed().as_secs_f64() * 1000.0, g.ships.iter().map(|s| s.craft.scene.life.creatures.len()).sum::<usize>());
         if let Some(number) = arg("--signal").and_then(|s| s.parse::<u8>().ok()) {
             g.ships[0].orders.signal = Some(Request { number, to: Addressee::Squadron, reply: false });
         }
@@ -458,8 +507,14 @@ fn main() -> io::Result<()> {
     if let Some(path) = arg("--snapshot") {
         let s = scenario_from(&arg("--scenario").unwrap_or_default(), arg("--class").as_deref());
         let ticks: usize = arg("--ticks").and_then(|s| s.parse().ok()).unwrap_or(60);
-        let mut g = World_::new(s, seed);
-        let mut ui = Ui::new(&g);
+        let (mut g, mut ui) = match &the_demo {
+            Some(d) => demo::setup(*d, seed),
+            None => {
+                let g = World_::new(s, seed);
+                let ui = Ui::new(&g);
+                (g, ui)
+            }
+        };
         if flag("--auto") {
             g.captains[0] = Some(ai::Captain::from(&g.ships[0].people[0]));
         }
@@ -525,5 +580,8 @@ fn main() -> io::Result<()> {
     }
 
     let mut app = App::new(seed);
+    if let Some(d) = the_demo {
+        app.start_demo(d);
+    }
     tachyon::app::run(&mut app, 60)
 }

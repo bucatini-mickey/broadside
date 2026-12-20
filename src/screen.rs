@@ -607,7 +607,7 @@ fn draw_crew(f: &mut Frame, g: &Game, ui: &mut Ui, r: Rect) {
             vec![(p.name(), t.text), (p.role.name().to_string(), p.role.colour()), (state, sc), (digits, t.dim)]
         })
         .collect();
-    let sheet_h = (r.h / 3).clamp(4, 9);
+    let sheet_h = (r.h * 2 / 5).clamp(4, 14);
     ui.crew.draw(f, Rect::new(r.x, r.y + 1, r.w, r.h - 1 - sheet_h), &header, &rows, &t);
     // The selected man's sheet.
     let sel = ui.crew.list.selected.min(you.people.len().saturating_sub(1));
@@ -623,11 +623,35 @@ fn draw_crew(f: &mut Frame, g: &Game, ui: &mut Ui, r: Rect) {
             s.iter().take(3).map(|(i, v)| format!("{} {:.0}%", SKILLS[*i], v * 100.0)).collect()
         };
         lines.push((format!("Best at: {}", best.join(", ")), t.text));
+        // Where he belongs: his watch, gun, mess, friend and grudge (CRW-05, LIF-01, PSY-09).
+        let watch = if p.starboard_watch { "starboard watch" } else { "larboard watch" };
+        let gun = p.gun.map(|(g, n)| if n == 0 { format!(", captain of gun {}", g + 1) } else { format!(", no. {} at gun {}", n + 1, g + 1) }).unwrap_or_default();
+        let mess = match p.ties.mess { 0 => "dines alone".to_string(), 1 => "the officers' mess".to_string(), m => format!("mess {}", m - 1) };
+        let who = |i: Option<usize>| i.and_then(|i| you.people.get(i)).map(|q| format!("{} ({})", q.name(), q.role.name()));
+        let mut ties = format!("{watch}{gun}; {mess}");
+        if let Some(f) = who(p.ties.friend) {
+            ties += &format!("; friend {f}");
+        }
+        if let Some(h) = who(p.ties.grudge) {
+            ties += &format!("; hates {h}");
+        }
+        lines.push((ties, t.text));
+        // His mind as far as it is simulated: why he serves, his temper, his fear now (CRW-11..13, PSY-02).
+        let cause = match p.allegiance.cause { crate::crew::Cause::Service => "serves by calling", crate::crew::Cause::Pay => "serves for pay", crate::crew::Cause::Pressed => "pressed", crate::crew::Cause::Stranger => "a stranger serving" };
+        let tr = &p.traits;
+        lines.push((format!("{cause}; holds to captain {:.0}%, ship {:.0}%. Sociable {:.0}%, temper {:.0}%, honest {:.0}%, cheerful {:.0}%, resilient {:.0}%", p.allegiance.captain * 100.0, p.allegiance.ship * 100.0, tr.sociability * 100.0, tr.temper * 100.0, tr.honesty * 100.0, tr.optimism * 100.0, tr.resilience * 100.0), t.dim));
+        let pulse = you.pulse(p).map(|b| format!("pulse {b}")).unwrap_or_else(|| "no pulse".into());
+        let mut now = format!("Fear {:.0}%, {pulse}; craves drink {:.0}%, tobacco {:.0}%", p.fear * 100.0, p.cravings.drink * 100.0, p.cravings.tobacco * 100.0);
+        if p.lost.any() {
+            now += &format!("; has lost {} hand(s), {} foot/feet, {} eye(s)", p.lost.hands, p.lost.feet, p.lost.eyes);
+        }
+        lines.push((now, if p.fear > 0.3 { t.warn } else { t.dim }));
         if let Some(id) = p.thing {
             let mut d = you.craft.scene.life.describe(&you.craft.scene.things, id);
             d.retain(|(s, _)| !s.is_empty());
             lines.extend(d.into_iter().skip(1));
         }
+        let lines: Vec<(String, Rgb)> = lines.into_iter().flat_map(|(s, c)| ui::wrap(&s, r.w.max(8) as usize).into_iter().map(move |l| (l, c))).collect();
         for (k, (s, c)) in lines.iter().take(sheet_h as usize).enumerate() {
             f.text_clip(r.x, y + k as i32, r.w, s, *c, t.bg);
         }
@@ -818,7 +842,7 @@ fn draw_ship_info(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
     }
 }
 
-pub const KEYS: [(&str, &str); 29] = [
+pub const KEYS: [(&str, &str); 30] = [
     ("a d", "alter course 5 deg"),
     ("A D", "alter course 30 deg"),
     ("x", "steady as she goes"),
@@ -846,6 +870,7 @@ pub const KEYS: [(&str, &str); 29] = [
     ("left right", "to whom the signal is made (signals panel)"),
     ("Enter", "find him aboard (crew) / make the signal (signals)"),
     ("S S", "strike your colours"),
+    ("L", "your lieutenant takes the deck / you take it back"),
     ("Esc", "back / leave walk or look"),
     ("q", "back to the menu"),
 ];
