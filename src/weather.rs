@@ -1,5 +1,5 @@
-//! The weather over the sea. For now, the wind (ENV-01, ENV-08); fog banks and
-//! squalls are to come (ENV-22, ENV-04).
+//! The weather over the sea: the wind (ENV-01, ENV-08). The fog that comes down
+//! it is in `fog` (ENV-22); squalls are to come (ENV-04).
 //!
 //! The wind is no longer a constant vector. It is a function of the game's seed
 //! and the time (the same seed gives the same wind at the same minute, so tests

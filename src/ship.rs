@@ -106,6 +106,9 @@ pub struct Ship {
     pub stock_cool: f32,
     /// The mark her gun captains were last told to lay on (GUN-15).
     pub told: Option<usize>,
+    /// Fog hides her mark from the guns: they are not laid, and hold their fire at will (ENV-22).
+    /// Set by the game every tick.
+    pub blind: bool,
     /// The signal locker: a signal asked for and not yet in hand, the one a hand is hoisting,
     /// the one flying, the hoists of other ships she is making out, and what she has made out
     /// (the last few: who made it, which number) (SIG-02, SIG-05).
@@ -116,6 +119,8 @@ pub struct Ship {
     pub made_out: Vec<(usize, u8)>,
     /// Hoists she has made, to tell one from the next.
     pub hoists: u32,
+    /// A signal that has just come down because its time was up, for the log.
+    pub lowered: Option<Flying>,
     /// How her guns reckon the range of the mark they are laid on, and the splashes of the
     /// last volley that her spotter has yet to call (GUN-20, SGT-18).
     pub judging: Option<Judging>,
@@ -202,12 +207,14 @@ impl Ship {
             turnout_cool: 0.0,
             stock_cool: 0.0,
             told: None,
+            blind: false,
             asked: None,
             hoisting: None,
             flying: None,
             reading: Vec::new(),
             made_out: Vec::new(),
             hoists: 0,
+            lowered: None,
             judging: None,
             prize: None,
             spotted: Vec::new(),
@@ -575,7 +582,8 @@ impl Ship {
         if let Some(f) = &mut self.flying {
             f.age += dt;
             if f.age >= f.lower_at {
-                self.flying = None;
+                let f = self.flying.take();
+                self.lowered = f.filter(|f| f.lower_at >= signals::FLY_SECONDS);
             }
         }
         if self.struck {
@@ -830,6 +838,11 @@ impl Ship {
                 }
                 continue;
             }
+            // There is nothing to lay on while fog hides her mark: she waits, loaded and run out.
+            if self.blind && self.guns[g].step == READY - 1 {
+                self.guns[g].waiting = "her mark is hidden";
+                continue;
+            }
             let slot = self.layout.guns[g].clone();
             let step = &DRILL[self.guns[g].step];
             // The crew of this gun who are at it.
@@ -953,7 +966,7 @@ impl Ship {
             }
             self.orders.fire = Fire::Hold;
             if n == 0 {
-                self.note("No gun on that side is ready.", false);
+                self.note(if self.blind { "No gun on that side is laid: the fog hides her mark." } else { "No gun on that side is ready." }, false);
             }
         }
         if self.orders.fire == Fire::AtWill {

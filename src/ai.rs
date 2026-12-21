@@ -115,15 +115,20 @@ impl Captain {
     }
 }
 
-/// What a captain can see of another ship.
+/// Seconds a captain goes on reckoning a ship lost to sight along her last course and speed, and
+/// steers by that; then he gives her up (CAP-07).
+pub const RECKON: f64 = 180.0;
+
+/// What a captain knows of another ship (CAP-07): the truth while his lookouts have her in sight,
+/// and his own reckoning for a while after they have lost her (`Game::known_to`).
 #[derive(Clone, Copy, Debug)]
 pub struct Contact {
     pub id: usize,
     pub x: f32,
     pub y: f32,
-    /// Her heading (compass radians), as true as her position (CAP-07).
+    /// Her heading (compass radians).
     pub heading: f32,
-    /// Her velocity over the ground (m/s) (true, like her position: CAP-07).
+    /// Her velocity over the ground (m/s).
     pub vx: f32,
     pub vy: f32,
     pub faction: u16,
@@ -131,6 +136,8 @@ pub struct Contact {
     /// How hurt she is (`hurt`), and how many fighters she could send over.
     pub hurt: f32,
     pub fighters: usize,
+    /// She is in sight now; otherwise this is where he reckons her.
+    pub seen: bool,
 }
 
 /// How hurt a ship is, 0..1: water in her, men down, guns lost.
@@ -343,7 +350,8 @@ fn decide(cap: &mut Captain, ship: &mut Ship, others: &[Contact], boarders: usiz
     cap.mission = match enemy {
         None => Mission::Cruise,
         Some((c, r)) => {
-            if h > 0.7 - 0.25 * cap.caution && r < 900.0 {
+            // (He does not strike to a ship that has lost him in the fog.)
+            if h > 0.7 - 0.25 * cap.caution && r < 900.0 && c.seen {
                 ship.struck = true;
                 ship.notes.push(crate::ship::Note { text: format!("{} strikes her colours!", ship.name), urgent: true });
                 Mission::Struck

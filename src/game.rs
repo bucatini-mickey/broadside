@@ -2,10 +2,12 @@
 //! hit does to timber and to men.
 
 use crate::ai::{self, Captain, Contact};
+use crate::contacts::{Book, Fix, Kind};
 use crate::crew::Role;
 use crate::data::{self, ShipClass};
 use crate::fall::{self, Forecast, Splash};
 use crate::board;
+use crate::fog::{self, Bank, Fog};
 use crate::foul::{self, Foul};
 use crate::glass;
 use crate::melee;
@@ -46,6 +48,9 @@ pub struct Ground {
 /// Seconds a ship that took the ground must stay off it before the log says she floats off.
 pub const OFF_THE_GROUND: f64 = 30.0;
 
+/// The fog scenario's wind is a point to the west of north (radians).
+const FOG_WIND_OFF: f32 = std::f32::consts::TAU / 32.0;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scenario {
     /// A brig against a brig, off an island.
@@ -59,6 +64,9 @@ pub enum Scenario {
     Squadron,
     /// Two 74s.
     TheLine,
+    /// Your sloop and a brig in company, a frigate coming down on you, and a fog bank coming down
+    /// on all three (after the legacy `fog_bank`).
+    Fog,
     /// A ship of your choice, the sea, nobody else.
     FreeSailing(usize),
 }
@@ -71,6 +79,7 @@ impl Scenario {
             Scenario::Odds => "Against the odds: your sloop, a brig and a cutter".into(),
             Scenario::Squadron => "A squadron: your sloop and two brigs against two brigs".into(),
             Scenario::TheLine => "Ship of the line: 74 against 74".into(),
+            Scenario::Fog => "Fog on the wind: your sloop and a brig, a frigate, and a bank coming down".into(),
             Scenario::FreeSailing(_) => "Free sailing".into(),
         }
     }
@@ -90,6 +99,14 @@ pub struct Game {
     pub wind: (f32, f32),
     /// The wind as it drifts, gusts and comes round as weather passes (ENV-01, ENV-08).
     pub weather: Weather,
+    /// The fog and mist over the scene: banks that come down the wind and hide what is in them and
+    /// behind them (ENV-22).
+    pub fog: Fog,
+    /// What each ship knows of the others, written up every tick from what her lookouts see (SGT-02).
+    /// Her captain acts on it (CAP-07); yours (the first) is what the chart is drawn from (UI-03).
+    pub books: Vec<Book>,
+    /// Whether you have been told that each ship is in sight (by ship; none for one never yet seen).
+    told_of: Vec<Option<bool>>,
     /// Her officer of the watch has said that the wind heads her: the course given is nearer the
     /// wind than she will lie (said again once she can lie it, and it heads her once more).
     pub headed: bool,
@@ -137,7 +154,8 @@ impl Game {
         let mut sea = Sea::new(512, 512, settings, depth);
         sea.add_whirlpool(Whirlpool::new(4800.0, 2600.0, 40.0, 3.0, 1.0));
         // A fresh breeze from about S by W to begin with; from then on it drifts, gusts and comes round.
-        let wind = (2.0, -8.5);
+        // For fog, a gentle one from N by W.
+        let wind = if scenario == Scenario::Fog { weather::vector(-FOG_WIND_OFF, 4.8) } else { (2.0, -8.5) };
         let weather = Weather::new(seed, wind, hour * 3600.0);
         sea.set_time(hour * 3600.0);
         sea.settle(wind);
@@ -152,6 +170,9 @@ impl Game {
             log: Log::new(400),
             wind,
             weather,
+            fog: Fog::new(seed, hour * 3600.0),
+            books: Vec::new(),
+            told_of: Vec::new(),
             headed: false,
             cultures,
             rng: Rng::new(seed),
@@ -169,6 +190,8 @@ impl Game {
             Scenario::Odds => (vec![("sloop_18", 3000.0, 5200.0, 0.3)], vec![("brig_14", 4000.0, 4300.0, 4.6), ("cutter_8", 4400.0, 4700.0, 4.9)]),
             Scenario::Squadron => (vec![("sloop_18", 3000.0, 5200.0, 0.3), ("brig_14", 2840.0, 5330.0, 0.3), ("brig_14", 3170.0, 5330.0, 0.3)], vec![("brig_14", 4000.0, 4300.0, 4.6), ("brig_14", 4160.0, 4440.0, 4.7)]),
             Scenario::TheLine => (vec![("ship_of_the_line_74", 2900.0, 5300.0, 0.4)], vec![("ship_of_the_line_74", 4100.0, 4200.0, 4.5)]),
+            // You heading east with the wind on the beam, the brig a couple of cables to windward, the frigate ahead of you standing the other way.
+            Scenario::Fog => (vec![("sloop_18", 2600.0, 6300.0, 1.57), ("brig_14", 2560.0, 5900.0, 1.57)], vec![("frigate_38", 3900.0, 6420.0, 4.75)]),
             Scenario::FreeSailing(i) => (vec![(classes.get(i).map(|c| c.key.as_str()).unwrap_or("brig_14"), 3000.0, 5000.0, 0.4)], vec![]),
         };
         // The first of yours is the flagship, which you command; the rest sail under captains of their own.
@@ -187,10 +210,31 @@ impl Game {
             g.say(format!("In company: {}. Signal them from the SIGNALS panel (4).", consorts.join(" and ")), Rgb(236, 222, 180));
         }
         if !enemies.is_empty() {
-            g.say(format!("{} of the {} in sight to the north-east.", enemies.join(" and "), g.cultures[1].name), Rgb(236, 222, 180));
+            let whither = if scenario == Scenario::Fog { "eastward" } else { "north-east" };
+            g.say(format!("{} of the {} in sight to the {whither}.", enemies.join(" and "), g.cultures[1].name), Rgb(236, 222, 180));
             g.say("Beat to quarters (b), name your mark (n), and fire as they bear (f) or by broadside ([ and ]).", Rgb(170, 170, 180));
         }
+        if scenario == Scenario::Fog {
+            // A damp forenoon, and a bank close to windward of the brig: thick, and no higher than a frigate's topsail yards.
+            g.fog.damp_until = g.time + 3.0 * 3600.0;
+            g.fog.mist = 0.3;
+            let brig = (g.ships[1].craft.x, g.ships[1].craft.y);
+            g.lay_fog(brig, 60.0, 1100.0, 380.0, 20.0, 90.0);
+        }
+        // Everyone in sight of each other knows it from the first.
+        g.look_out();
         g
+    }
+
+    /// Lay a fog bank down to windward of a place: its near face `off` metres up the wind from there,
+    /// `across` and `along` metres from its middle to its ends and faces, `top` metres high, and in
+    /// its heart one sees `visibility` metres.
+    pub fn lay_fog(&mut self, of: (f32, f32), off: f32, across: f32, along: f32, top: f32, visibility: f32) {
+        let from = self.weather.from;
+        let up = off + along;
+        let at = (of.0 + from.sin() * up, of.1 - from.cos() * up);
+        let seed = self.rng.next_u64() as u32;
+        self.fog.lay(Bank::new(seed, at, from, across, along, top, visibility));
     }
 
     fn add_ship(&mut self, class: &ShipClass, faction: u16, x: f32, y: f32, heading: f32, player: bool) {
@@ -218,6 +262,20 @@ impl Game {
         &self.ships[0]
     }
 
+    /// Is ship `i` in sight from yours (your own always is)?
+    pub fn in_sight(&self, i: usize) -> bool {
+        i == 0 || self.books.first().is_some_and(|b| b.in_sight(i))
+    }
+
+    /// Where you have ship `i`: where she is while she is in sight, where she was last seen once she
+    /// is lost, and nowhere if you never saw her.
+    pub fn place_of(&self, i: usize) -> Option<(f32, f32)> {
+        if self.in_sight(i) {
+            return self.ships.get(i).map(|s| (s.craft.x, s.craft.y));
+        }
+        self.books.first().and_then(|b| b.get(i)).map(|r| (r.x, r.y))
+    }
+
     pub fn mark_of(&self, id: usize) -> Option<Mark> {
         let s = self.ships.get(id)?;
         Some(Mark { x: s.craft.x, y: s.craft.y, vx: s.craft.vx, vy: s.craft.vy, z: self.sea.tide() })
@@ -231,18 +289,30 @@ impl Game {
         self.weather.step(self.time, dt);
         self.wind = self.weather.wind;
         self.weather_news();
+        // Fog and mist come and go on it (ENV-22), and every ship's lookouts look about them.
+        self.fog.step(self.time, dt, self.wind, (self.ships[0].craft.x, self.ships[0].craft.y));
+        self.fog_news(dt);
+        self.look_out();
+        self.sight_news();
         self.sea.step(dt, self.wind);
         // Each ship has the wind where she is: the general wind, with the puff or lull on her.
         let airs: Vec<(f32, f32)> = self.ships.iter().map(|s| self.weather.at(s.craft.x, s.craft.y)).collect();
-        // Captains decide (by the general wind: they do not plan by the puffs).
-        let contacts: Vec<Contact> = self.ships.iter().map(|s| Contact { id: s.id, x: s.craft.x, y: s.craft.y, heading: s.craft.heading, vx: s.craft.vx, vy: s.craft.vy, faction: s.faction, struck: s.struck, hurt: ai::hurt(s), fighters: crate::crew::boarding_party(&s.people, &|i| s.able(&s.people[i]), 999).len() }).collect();
+        // Captains decide (by the general wind: they do not plan by the puffs), each on what his own lookouts have seen (CAP-07).
+        let truth: Vec<Contact> = self.ships.iter().map(|s| Contact { id: s.id, x: s.craft.x, y: s.craft.y, heading: s.craft.heading, vx: s.craft.vx, vy: s.craft.vy, faction: s.faction, struck: s.struck, hurt: ai::hurt(s), fighters: crate::crew::boarding_party(&s.people, &|i| s.able(&s.people[i]), 999).len(), seen: true }).collect();
         for i in 0..self.ships.len() {
+            if self.captains[i].is_none() {
+                continue;
+            }
+            let contacts = self.known_to(i, &truth);
             if let Some(cap) = self.captains[i].as_mut() {
                 ai::command(cap, &mut self.ships[i], &contacts, &self.sea, self.wind, dt);
             }
         }
-        // Ships work: helm, sail, guns.
-        let marks: Vec<Option<Mark>> = (0..self.ships.len()).map(|i| self.ships[i].orders.target.and_then(|t| self.mark_of(t))).collect();
+        // Ships work: helm, sail, guns. Guns cannot be laid on a mark the fog hides.
+        for i in 0..self.ships.len() {
+            self.ships[i].blind = self.ships[i].orders.target.is_some_and(|t| t < self.ships.len() && glass::fog_hides(self, i, t));
+        }
+        let marks: Vec<Option<Mark>> = (0..self.ships.len()).map(|i| self.ships[i].orders.target.filter(|_| !self.ships[i].blind).and_then(|t| self.mark_of(t))).collect();
         for i in 0..self.ships.len() {
             let fired = self.ships[i].step(dt, &self.sea, airs[i], marks[i]);
             for s in fired {
@@ -329,6 +399,10 @@ impl Game {
                 continue;
             }
             let land = *f.track.last().unwrap_or(&f.track[0]);
+            // Nobody can call it if it fell in the fog, or if the fog hides the mark it is to be called against.
+            if !glass::shows_through(self, f.shooter, land) || glass::fog_hides(self, f.shooter, t.id) {
+                continue;
+            }
             let (from, mark) = ((self.ships[f.shooter].craft.x, self.ships[f.shooter].craft.y), (t.craft.x, t.craft.y));
             let (along, across) = fall::miss(from, mark, (land[0], land[1]));
             let range = (mark.0 - from.0).hypot(mark.1 - from.1);
@@ -388,7 +462,8 @@ impl Game {
             }
         }
         for (i, n) in struck.iter().enumerate() {
-            if *n > 0 {
+            // What becomes of a ship you cannot see you do not know.
+            if *n > 0 && self.in_sight(i) {
                 let c = if i == 0 { Rgb(240, 140, 110) } else { Rgb(230, 200, 140) };
                 let msg = format!("The {} is struck {} time{}.", self.ships[i].name, n, if *n > 1 { "s" } else { "" });
                 self.say(msg, c);
@@ -434,6 +509,7 @@ impl Game {
         let mut lines: Vec<(String, Rgb)> = Vec::new();
         let now = self.time;
         self.ground.resize(self.ships.len(), Ground::default());
+        let in_sight: Vec<bool> = (0..self.ships.len()).map(|i| self.in_sight(i)).collect();
         for (i, s) in self.ships.iter_mut().enumerate() {
             for n in s.notes.drain(..) {
                 if i == 0 || n.urgent {
@@ -458,18 +534,20 @@ impl Game {
                     CraftEvent::Collided { impulse, .. } if impulse > 2e4 => Some(format!("The {} runs aboard another ship!", s.name)),
                     _ => None,
                 };
-                if let Some(t) = t {
+                if let Some(t) = t.filter(|_| in_sight[i]) {
                     lines.push((t, Rgb(255, 170, 110)));
                 }
             }
             if ground.told && s.craft.state == tachyon::craft::Floating::Afloat && ground.off_since.is_some_and(|t| now - t >= OFF_THE_GROUND) {
                 *ground = Ground::default();
-                lines.push((format!("The {} floats off.", s.name), Rgb(255, 170, 110)));
+                if in_sight[i] {
+                    lines.push((format!("The {} floats off.", s.name), Rgb(255, 170, 110)));
+                }
             }
             let life_events = std::mem::take(&mut s.craft.scene.life.events);
             for e in &life_events {
                 let show = match e {
-                    LifeEvent::Died { .. } => true,
+                    LifeEvent::Died { .. } => in_sight[i],
                     LifeEvent::Collapsed(_) => i == 0,
                     _ => false,
                 };
@@ -507,6 +585,85 @@ impl Game {
             self.say(line, weather::SKY);
         } else if self.headed && off.abs() > close + 3f32.to_radians() {
             self.headed = false;
+        }
+    }
+
+    /// The officer of the watch on the fog (ENV-22): a bank in sight and whether it is coming down on
+    /// you, the fog closing round you, and clear of it again.
+    fn fog_news(&mut self, dt: f32) {
+        let you = &self.ships[0];
+        let eye = glass::above_sea(glass::deck_eye(you), self.sea.tide());
+        let (at, vel) = ((you.craft.x, you.craft.y), (you.craft.vx, you.craft.vy));
+        self.fog.look_round(eye, dt);
+        for line in self.fog.news(at, vel, self.wind, dt) {
+            self.say(line, weather::SKY);
+        }
+    }
+
+    /// Every ship's lookouts look for every other ship, and her book is written up (SGT-02).
+    pub fn look_out(&mut self) {
+        let n = self.ships.len();
+        self.books.resize_with(n, Book::default);
+        for i in 0..n {
+            for j in (0..n).filter(|&j| j != i) {
+                let seen = glass::lookout(self, i, j);
+                let c = &self.ships[j].craft;
+                let at = Fix { x: c.x, y: c.y, heading: c.heading, vx: c.vx, vy: c.vy };
+                self.books[i].observe(j, seen, at, self.time);
+            }
+            self.books[i].age(self.time);
+        }
+    }
+
+    /// What the captain of ship `i` has to go by, of all that is (`truth`): his own ship; the ships
+    /// in sight as they are; one lost to sight where she should be by her last course and speed, for
+    /// as long as he reckons her on ([`ai::RECKON`]); nothing of one he has given up or never seen.
+    fn known_to(&self, i: usize, truth: &[Contact]) -> Vec<Contact> {
+        truth
+            .iter()
+            .filter_map(|c| {
+                if c.id == i {
+                    return Some(*c);
+                }
+                let r = self.books[i].get(c.id)?;
+                if r.kind != Kind::Lost {
+                    return Some(*c);
+                }
+                let (x, y) = r.reckoned(self.time);
+                (self.time - r.seen_at < ai::RECKON).then_some(Contact { x, y, heading: r.heading, vx: r.vx, vy: r.vy, seen: false, ..*c })
+            })
+            .collect()
+    }
+
+    /// Your lookouts on the ships about you: one lost to sight, and in what; one found again; and a
+    /// sail not seen before.
+    fn sight_news(&mut self) {
+        let you = &self.ships[0];
+        let tide = self.sea.tide();
+        let eye = glass::above_sea(glass::mast_eye(you, tide), tide);
+        let mut lines: Vec<(String, Rgb)> = Vec::new();
+        let first = self.told_of.is_empty();
+        self.told_of.resize(self.ships.len(), None);
+        for j in 1..self.ships.len() {
+            let Some(r) = self.books[0].get(j) else { continue };
+            let now = r.kind != Kind::Lost;
+            let was = self.told_of[j].replace(now);
+            if first || was == Some(now) || self.ships[j].craft.state == craft::Floating::Foundered {
+                continue;
+            }
+            let s = &self.ships[j];
+            let (dx, dy) = (r.x - you.craft.x, r.y - you.craft.y);
+            let place = format!("bearing {}, {}", points(dx.atan2(-dy)), glass::range_words(dx.hypot(dy)));
+            let c = if s.faction == you.faction { Rgb(180, 210, 170) } else { Rgb(240, 180, 130) };
+            let hidden = fog::through(&self.fog.murks, eye, [r.x, r.y, 3.0]) < 0.2;
+            lines.push(match (now, was) {
+                (true, None) => (format!("Sail ho! The {} ({}), {place}.", s.name, s.class.name), c),
+                (true, _) => (format!("The {} is in sight again, {place}.", s.name), c),
+                (false, _) => (format!("We lose the {}{}: last seen {place}.", s.name, if hidden { " in the fog" } else { "" }), c),
+            });
+        }
+        for (l, c) in lines {
+            self.say(l, c);
         }
     }
 
@@ -640,6 +797,17 @@ impl Game {
     /// answered it.
     fn signal_step(&mut self, dt: f32) {
         let n = self.ships.len();
+        // A signal of yours that came down with some ship it was made to not having made it out.
+        if let Some(fly) = self.ships[0].lowered.take() {
+            let unread: Vec<usize> = (1..n)
+                .filter(|&k| self.ships[k].faction == self.ships[0].faction && fly.request.to.includes(k) && !fly.answered.contains(&k) && !self.ships[k].struck && self.ships[k].craft.state != tachyon::craft::Floating::Foundered)
+                .collect();
+            if !unread.is_empty() {
+                let why = if unread.iter().all(|&k| glass::fog_between(self, k, 0)) { " for the fog" } else { "" };
+                let who: Vec<String> = unread.iter().map(|&k| format!("the {}", self.ships[k].name)).collect();
+                self.say(format!("No. {} comes down: {} never made it out{why}.", fly.request.number, who.join(" and ")), Rgb(240, 180, 130));
+            }
+        }
         let mut done: Vec<(usize, usize, f32)> = Vec::new();
         for i in 0..n {
             // A ship gone down flies nothing.

@@ -16,6 +16,7 @@
 use crate::crew::{Role, SKILLS};
 use crate::drill;
 use crate::fall::{self, Prediction};
+use crate::fog;
 use crate::game::Game;
 use crate::glass::{self, Glass};
 use crate::ship::{wrap, Fire, Ship};
@@ -288,9 +289,46 @@ fn draw_ship_pane(f: &mut Frame, g: &Game, ui: &mut Ui, r: Rect) {
     ui.view.observer = if ui.mode == Mode::Walk { walk_pos } else { None };
     ui.view.sight_radius = 30;
     ui.view.cursor = if ui.mode == Mode::Look { Some(ui.cursor) } else { None };
-    let others: Vec<&tachyon::craft::Craft> = g.ships[1..].iter().map(|s| &s.craft).collect();
+    let others: Vec<&tachyon::craft::Craft> = g.ships[1..].iter().filter(|s| g.in_sight(s.id)).map(|s| &s.craft).collect();
     craft::draw(f, inner, &mut ui.view, &you.craft, &g.sea, &others);
     effects_on_ship(f, g, inner, &ui.view, &you.craft.placement());
+    fog_on_ship(f, g, inner, &ui.view, &you.craft.placement());
+}
+
+/// Fog round her (ENV-22): the sea and whatever is on it fade into it with their distance from the
+/// captain. Her own decks are only veiled, never hidden: he knows his own ship.
+fn fog_on_ship(f: &mut Frame, g: &Game, area: Rect, view: &MapView, place: &Placement) {
+    let you = g.you();
+    // The fog about her, taken over sixty metres round (the discs it is made of are not to show).
+    let (x, y) = (you.craft.x, you.craft.y);
+    let round = |r: f32| (0..8).map(move |k| (k as f32 * TAU / 8.0, r));
+    let here = round(30.0).chain(round(60.0)).map(|(a, r)| g.fog.thickness(x + r * a.sin(), y - r * a.cos())).sum::<f32>() / 16.0;
+    if here < fog::sigma(3000.0) {
+        return;
+    }
+    let e = glass::eye(g);
+    let face = glass::FOG.scale(0.15 + 0.85 * glass::daylight(g.time));
+    let (cols, rows) = view.cells_for(area);
+    let (x0, y0) = (view.center.x - cols / 2, view.center.y - rows / 2);
+    let wide = if view.wide { 2 } else { 1 };
+    for sy in 0..rows {
+        for sx in 0..cols {
+            let (wx, wy) = (x0 + sx, y0 + sy);
+            let p = place.to_world([wx as f32 + 0.5, wy as f32 + 0.5, view.center.z as f32 + 0.5]);
+            let mut hid = 1.0 - (-here * (p[0] - e.0).hypot(p[1] - e.1)).exp();
+            let own = you.craft.in_footprint(wx, wy);
+            if own {
+                hid = hid.min(0.3);
+            }
+            for k in 0..wide {
+                let (px, py) = (area.x + sx * wide + k, area.y + sy);
+                let c = f.get(px, py);
+                let ch = if hid > 0.75 && open_water(c.ch) { ' ' } else { c.ch };
+                let bg = if own { c.bg.lerp(face, hid) } else { glass::fade(c.bg, face, hid) };
+                f.set(px, py, Cell::new(ch, c.fg.lerp(face, 0.8 * hid), bg));
+            }
+        }
+    }
 }
 
 fn effects_on_ship(f: &mut Frame, g: &Game, area: Rect, view: &MapView, place: &Placement) {
@@ -344,10 +382,13 @@ fn bearing_between(from: (f32, f32), to: (f32, f32)) -> f32 {
 }
 
 /// What the guns are laid on, in the words of the status strip and the chart: "Vigilante stbd beam, 480 m,
-/// broadside (port)" (UI-19). `None` when no mark is named.
+/// broadside (port)" (UI-19); "Vigilante: lost to sight" when the fog has her. `None` when no mark is named.
 pub fn guns_on(g: &Game) -> Option<String> {
     let you = g.you();
     let t = you.orders.target.and_then(|i| g.ships.get(i))?;
+    if !g.in_sight(t.id) {
+        return Some(format!("{}: lost to sight", t.name));
+    }
     let (dx, dy) = (t.craft.x - you.craft.x, t.craft.y - you.craft.y);
     let bearing = bearing_between((you.craft.x, you.craft.y), (t.craft.x, t.craft.y));
     Some(format!("{} {}, {:.0} m, {}", t.name, glass::relative_short(wrap(bearing - you.craft.heading)), dx.hypot(dy), glass::aspect_short(t.craft.heading, bearing)))
@@ -358,16 +399,55 @@ pub fn guns_on(g: &Game) -> Option<String> {
 /// her beams, and the four-point diagonals between them (fainter) (UI-18).
 pub const RAYS: [(f32, u32, u8); 8] = [(0.0, 1, 0), (PI, 3, 1), (PI / 2.0, 2, 1), (-PI / 2.0, 2, 1), (PI / 4.0, 4, 2), (-PI / 4.0, 4, 2), (3.0 * PI / 4.0, 4, 2), (-3.0 * PI / 4.0, 4, 2)];
 
+/// Fog on the chart (ENV-22): grey over the sea where it lies, the thicker the greyer (by what
+/// forty metres of it hides). A wisp is dots on the water; the heart of a bank hides the water.
+/// Land and ships keep their marks on the grey.
+fn fog_on_chart(f: &mut Frame, g: &Game, area: Rect, cx: f32, cy: f32, mpc: f32) {
+    let face = glass::FOG.scale(0.3 + 0.7 * glass::daylight(g.time));
+    let cols = area.w / 2;
+    let (right, down) = screen_axes(0.0);
+    let q = 0.25 * mpc;
+    for sy in 0..area.h {
+        for sx in 0..cols {
+            let (dx, dy) = ((sx - cols / 2) as f32 * mpc, (sy - area.h / 2) as f32 * mpc);
+            let (x, y) = (cx + right.0 * dx + down.0 * dy, cy + right.1 * dx + down.1 * dy);
+            let thick = [(-q, -q), (q, -q), (-q, q), (q, q)].iter().map(|o| g.fog.thickness(x + o.0, y + o.1)).sum::<f32>() / 4.0;
+            let hid = 1.0 - (-thick * 40.0).exp();
+            if hid < 0.1 {
+                continue;
+            }
+            for k in 0..2 {
+                let (px, py) = (area.x + sx * 2 + k, area.y + sy);
+                let c = f.get(px, py);
+                let bg = glass::fade(c.bg, face, hid);
+                let cell = if !open_water(c.ch) {
+                    Cell::new(c.ch, c.fg, bg)
+                } else if hid < 0.28 {
+                    Cell::new(if k == 0 { '.' } else { ' ' }, face, bg)
+                } else {
+                    Cell::new(if hid < 0.5 { c.ch } else { ' ' }, c.fg.lerp(face, hid), bg)
+                };
+                f.set(px, py, cell);
+            }
+        }
+    }
+}
+
 fn draw_chart(f: &mut Frame, g: &Game, ui: &Ui, area: Rect) {
     let you = g.you();
-    let refs: Vec<&tachyon::craft::Craft> = g.ships.iter().map(|s| &s.craft).collect();
+    // The ships in sight as they are; one lost to sight is a `?` where she was last seen (SGT-02, UI-03).
+    let refs: Vec<&tachyon::craft::Craft> = g.ships.iter().filter(|s| g.in_sight(s.id)).map(|s| &s.craft).collect();
     // Centred on her, or between her and her mark (or the nearest stranger) when both fit.
-    let other = you.orders.target.and_then(|i| g.ships.get(i)).or_else(|| g.ships.iter().skip(1).min_by(|a, b| (a.craft.x - you.craft.x).hypot(a.craft.y - you.craft.y).total_cmp(&(b.craft.x - you.craft.x).hypot(b.craft.y - you.craft.y))));
+    let from_you = |p: (f32, f32)| (p.0 - you.craft.x).hypot(p.1 - you.craft.y);
+    let other = you.orders.target.and_then(|i| g.place_of(i)).or_else(|| (1..g.ships.len()).filter_map(|i| g.place_of(i)).min_by(|a, b| from_you(*a).total_cmp(&from_you(*b))));
     let (cx, cy) = match other {
-        Some(o) if (o.craft.x - you.craft.x).abs() < ui.mpc * area.w as f32 * 0.4 && (o.craft.y - you.craft.y).abs() < ui.mpc * area.h as f32 * 0.8 => ((you.craft.x + o.craft.x) / 2.0, (you.craft.y + o.craft.y) / 2.0),
+        Some(o) if (o.0 - you.craft.x).abs() < ui.mpc * area.w as f32 * 0.4 && (o.1 - you.craft.y).abs() < ui.mpc * area.h as f32 * 0.8 => ((you.craft.x + o.0) / 2.0, (you.craft.y + o.1) / 2.0),
         _ => (you.craft.x, you.craft.y),
     };
     craft::draw_chart(f, area, &g.sea, &refs, cx, cy, ui.mpc, 0.0, true);
+    if !g.fog.murks.is_empty() {
+        fog_on_chart(f, g, area, cx, cy, ui.mpc);
+    }
     let cols = area.w / 2;
     let (right, down) = screen_axes(0.0);
     let to_screen = |x: f32, y: f32| {
@@ -410,8 +490,8 @@ fn draw_chart(f: &mut Frame, g: &Game, ui: &Ui, area: Rect) {
                 k += 1;
             }
         }
-        // The line of fire to her mark, in `+`.
-        if let Some(t) = you.orders.target.and_then(|i| g.ships.get(i)) {
+        // The line of fire to her mark, in `+`, while she is in sight.
+        if let Some(t) = you.orders.target.and_then(|i| g.ships.get(i)).filter(|t| g.in_sight(t.id)) {
             let (dx, dy) = (t.craft.x - you.craft.x, t.craft.y - you.craft.y);
             let d = dx.hypot(dy);
             let n = (d / ui.mpc) as u32;
@@ -433,14 +513,23 @@ fn draw_chart(f: &mut Frame, g: &Game, ui: &Ui, area: Rect) {
         let reach = ui.mpc * area.w as f32 / 2.0;
         glass::chart_field(g, &ui.glass, reach, |x, y, ch| put(x, y, ch, Rgb(250, 232, 170)));
     }
-    for (m, _) in &g.smoke {
+    // Smoke, flashes, splashes and shot, as far as they can be seen through the fog.
+    let clear = g.fog.murks.is_empty();
+    let shows = |at: V3| clear || glass::shows_through(g, 0, at);
+    for (m, _) in g.smoke.iter().filter(|(m, _)| shows([m.x, m.y, 5.0])) {
         put(m.x, m.y, ':', Rgb(200, 200, 190));
     }
-    for m in &g.marks {
+    for m in g.marks.iter().filter(|m| shows(m.at)) {
         put(m.at[0], m.at[1], m.ch, m.fg);
     }
-    for s in &g.shots.shots {
+    for s in g.shots.shots.iter().filter(|s| shows(s.pos)) {
         put(s.pos[0], s.pos[1], '.', Rgb(255, 240, 200));
+    }
+    // Where a ship lost to sight was last seen.
+    for i in (1..g.ships.len()).filter(|&i| !g.in_sight(i)) {
+        if let Some((x, y)) = g.place_of(i) {
+            put(x, y, '?', if g.ships[i].faction == 0 { Rgb(240, 230, 190) } else { Rgb(240, 150, 120) });
+        }
     }
     // What the gun captain said of his shot: the track (`-` where it skims, `.` where it is up) and an `x` at the splash.
     let mut said: Option<(f32, f32, String)> = None;
@@ -474,17 +563,24 @@ fn draw_chart(f: &mut Frame, g: &Game, ui: &Ui, area: Rect) {
     }
     // Names beside the ships.
     for s in &g.ships {
-        let (sx, sy) = to_screen(s.craft.x, s.craft.y);
+        let Some((x, y)) = g.place_of(s.id) else { continue };
+        let (sx, sy) = to_screen(x, y);
+        let seen = g.in_sight(s.id);
         // Her bearing, range and aspect are written at her end of the line of fire.
-        let mut label = if s.id != 0 && you.orders.target == Some(s.id) { guns_on(g).unwrap_or_else(|| s.name.clone()) } else { s.name.clone() };
-        if s.struck {
-            label += " (struck)";
+        let mut label = if s.id != 0 && seen && you.orders.target == Some(s.id) { guns_on(g).unwrap_or_else(|| s.name.clone()) } else { s.name.clone() };
+        if seen {
+            if s.struck {
+                label += " (struck)";
+            }
+            // The flags she is flying, as the number at her masthead.
+            if let Some(fly) = &s.flying {
+                label += &format!(" [No. {}]", fly.request.number);
+            }
+        } else {
+            // (With a space before it, close up to the `?`, so that no dot of a ray stands between.)
+            label = format!(" {label}, {} ago", since(g, s.id));
         }
-        // The flags she is flying, as the number at her masthead.
-        if let Some(fly) = &s.flying {
-            label += &format!(" [No. {}]", fly.request.number);
-        }
-        let px = area.x + sx * 2 + 3 + (s.craft.length / ui.mpc) as i32;
+        let px = area.x + sx * 2 + if seen { 3 + (s.craft.length / ui.mpc) as i32 } else { 2 };
         if sy >= 0 && sy < area.h && px < area.right() {
             let c = if s.faction == 0 { Rgb(240, 230, 190) } else { Rgb(240, 150, 120) };
             let bg = f.get(px, area.y + sy).bg;
@@ -493,14 +589,25 @@ fn draw_chart(f: &mut Frame, g: &Game, ui: &Ui, area: Rect) {
     }
 }
 
+/// How long ago your lookouts last saw ship `i`: "40 s", "3 min".
+fn since(g: &Game, i: usize) -> String {
+    let ago = g.books.first().and_then(|b| b.get(i)).map(|r| g.time - r.seen_at).unwrap_or(0.0);
+    if ago < 90.0 { format!("{ago:.0} s") } else { format!("{:.0} min", ago / 60.0) }
+}
+
 /// The status strip's rows: conning (time, heading, speed, the wind on her), the weather, the orders.
 pub const STRIP_ROWS: i32 = 3;
 
 /// The weather row of the status strip: the wind as the officer of the watch has it, what it is
-/// doing, and the puff or lull on her now: "wind S by W, force 5, veering; a puff" (ENV-01, ENV-08).
+/// doing, and the puff or lull on her now: "wind S by W, force 5, veering; a puff" (ENV-01, ENV-08);
+/// and the fog, when there is any about: "wind N by W, force 3; in the fog, we see about 90 m" (ENV-22).
 pub fn weather_line(g: &Game) -> String {
-    let you = g.you();
-    g.weather.words(g.weather.at(you.craft.x, you.craft.y))
+    let (x, y) = (g.you().craft.x, g.you().craft.y);
+    let wind = g.weather.words(g.weather.at(x, y));
+    match g.fog.words(x, y) {
+        Some(fog) => format!("{wind}; {fog}"),
+        None => wind,
+    }
 }
 
 /// The conning row of the status strip: the time, her heading in points, her speed, and the wind
@@ -695,12 +802,20 @@ fn draw_orders(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
     };
     lines.push((format!("Fire: {fire}"), t.text));
     match you.orders.target.and_then(|i| g.ships.get(i)) {
+        Some(s) if !g.in_sight(s.id) => {
+            let last = g.place_of(s.id).map(|p| {
+                let at = (you.craft.x, you.craft.y);
+                format!(", last seen {} ago {} {:.0} m", since(g, s.id), points(bearing_between(at, p)), (p.0 - at.0).hypot(p.1 - at.1))
+            });
+            lines.push((format!("Mark: the {}, lost to sight{}", s.name, last.unwrap_or_default()), t.bad));
+        }
         Some(s) => {
             let (dx, dy) = (s.craft.x - you.craft.x, s.craft.y - you.craft.y);
             let b = dx.atan2(-dy);
             let rel = wrap(b - you.craft.heading).to_degrees();
             let side = if rel > 0.0 { "starboard" } else { "larboard" };
-            lines.push((format!("Mark: the {}, {} {:.0} m, {:.0} deg on the {side}", s.name, points(b), dx.hypot(dy), rel.abs()), t.warn));
+            let hidden = if you.blind { "; the fog hides her from the guns" } else { "" };
+            lines.push((format!("Mark: the {}, {} {:.0} m, {:.0} deg on the {side}{hidden}", s.name, points(b), dx.hypot(dy), rel.abs()), t.warn));
         }
         None => lines.push(("Mark: none named (n names one)".into(), t.dim)),
     }
@@ -795,7 +910,14 @@ fn draw_signals(f: &mut Frame, g: &Game, ui: &Ui, r: Rect) {
             y += 1;
             let names = |v: &[usize]| if v.is_empty() { "nobody yet".to_string() } else { v.iter().map(|&i| format!("the {}", g.ships[i].name)).collect::<Vec<_>>().join(", ") };
             row(f, r, &mut y, &format!("  up {:.0} s", fl.age), t.dim, t.bg);
-            for what in [format!("made out by {}.", names(&fl.read_by)), format!("answered by {}.", names(&fl.answered))] {
+            let mut said = vec![format!("made out by {}.", names(&fl.read_by)), format!("answered by {}.", names(&fl.answered))];
+            // Those it is made to who cannot make the flags out as things are, and why, if it is the fog (SIG-06).
+            let blind: Vec<usize> = consorts(g).into_iter().filter(|&i| fl.request.to.includes(i) && !fl.answered.contains(&i) && glass::look_flag(g, i, 0, signals::READ_POWER).clarity < signals::LEGIBLE).collect();
+            if !blind.is_empty() {
+                let why = if blind.iter().all(|&i| glass::fog_between(g, i, 0)) { " for the fog" } else { "" };
+                said.push(format!("cannot be made out{why} by {}.", names(&blind)));
+            }
+            for what in said {
                 for part in ui::wrap(&what, (r.w - 4).max(8) as usize) {
                     row(f, r, &mut y, &format!("  {part}"), t.dim, t.bg);
                 }
@@ -815,8 +937,13 @@ fn draw_signals(f: &mut Frame, g: &Game, ui: &Ui, r: Rect) {
     for i in ships {
         let s = &g.ships[i];
         let mut text = format!("the {} ({}), Captain {}", s.name, s.class.name, s.captain().name());
+        if !g.in_sight(i) {
+            text += &format!(", out of sight {}", since(g, i));
+        }
         if let Some(Some(c)) = g.captains.get(i) {
-            text += &format!(": {}", c.describe());
+            // Out of sight, his character is known to you but not what he is about.
+            let d = c.describe();
+            text += &format!(": {}", if g.in_sight(i) { d.as_str() } else { d.split_once("; ").map(|x| x.1).unwrap_or(&d) });
             if let Some(h) = c.held {
                 text += &format!("; holds to {} for {:.0} s{}", signals::words(h.number), h.left.max(0.0), if h.understood { "" } else { " (not yet understood)" });
             }
@@ -857,6 +984,7 @@ fn draw_ship_info(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
     let mut lines: Vec<(String, Rgb)> = Vec::new();
     // The wind and the sea first, so that a long list of ships does not push them off the panel.
     lines.push((wind_report(g), weather::SKY));
+    lines.extend(g.fog.report(g.you().craft.x, g.you().craft.y).into_iter().map(|l| (l, weather::SKY)));
     let st = g.sea.state();
     let (rising, springs) = g.sea.tide_phase();
     lines.push((format!("Sea {:.1} m, {:.0} s; swell {:.1} m. Tide {:+.1} m and {} ({:.0}% springs).", st.hs, st.tp, st.swell_hs, g.sea.tide(), if rising { "rising" } else { "falling" }, springs * 100.0), t.text));

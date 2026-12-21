@@ -13,6 +13,7 @@
 //! - `ai`: captains for the ships you don't command
 //! - `game`: the world at sea, shot and its consequences, scenarios
 //! - `weather`: the wind that drifts, gusts and comes round as weather passes (deterministic from the seed)
+//! - `fog`: fog banks that come down on the wind, and mist: what hides, as the sight model takes it
 //! - `signals`: the code book of numbered signals, and the locker that hoists, addresses and reads them
 //! - `contacts`: what a ship knows of the others (seen, hull down, lost)
 //! - `glass`: a first-person look along a bearing, and the words for what is seen
@@ -27,6 +28,7 @@ pub mod data;
 pub mod demo;
 pub mod drill;
 pub mod fall;
+pub mod fog;
 pub mod foul;
 pub mod game;
 pub mod glass;

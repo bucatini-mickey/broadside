@@ -6,20 +6,30 @@
 //! off the bow when she comes round. It tilts, carries a reticle, and `TAB`
 //! holds a ship in the field and follows her.
 //!
-//! What can be seen is `tachyon::sight`: the horizon, the island, smoke and
-//! other hulls in the way, the haze. This module adds the naval words for
+//! What can be seen is `tachyon::sight`: the horizon, the island, smoke, fog
+//! and other hulls in the way, the haze. This module adds the naval words for
 //! it ("three points on the starboard bow", "her larboard quarter to us",
-//! "a brig, hull up, bearing NNE, about 150 m") and the picture.
+//! "a brig, hull up, bearing NNE, about 150 m") and the picture, and the other
+//! eyes aboard: the lookouts who keep the ship's contacts ([`lookout`]), the
+//! signal midshipman ([`look_flag`]) and the gun captain finding his mark
+//! ([`fog_hides`]).
+//!
+//! Fog and smoke have tops (ENV-22): a ship whose hull is in them may show her
+//! upper masts over them ([`look_at`]), and in the picture a bank is a grey wall
+//! with the sky above it.
 //!
 //! Not simulated yet: raising the glass takes no time; the report is the
 //! captain's own and always honest (a lookout's would depend on the man).
 
+use crate::contacts::{classify, Kind};
+use crate::fog;
 use crate::game::Game;
 use crate::screen::points;
 use crate::ship::{wrap, Ship};
 use std::f32::consts::{PI, TAU};
 use tachyon::prelude::*;
-use tachyon::sight::{self, Air, Band, Field, Obstacle, Seen, Target};
+use tachyon::ballistics::V3;
+use tachyon::sight::{self, Air, Band, Field, Murk, Obstacle, Seen, Target};
 
 pub const GLASS_FIELD: f32 = 7.0 * PI / 180.0;
 pub const EYE_FIELD: f32 = 70.0 * PI / 180.0;
@@ -78,23 +88,30 @@ impl Glass {
         self.pitch = 0.0;
     }
 
-    /// Keep a held ship in the middle of the field (she moves; we turn).
+    /// Keep a held ship in the middle of the field (she moves; we turn). Lost to sight, the glass
+    /// stays on the place she was last seen.
     pub fn follow(&mut self, g: &Game) {
         let Some(i) = self.hold else { return };
-        match g.ships.get(i).filter(|s| s.craft.state != tachyon::craft::Floating::Foundered) {
-            Some(s) => {
+        let there = g.ships.get(i).filter(|s| s.craft.state != tachyon::craft::Floating::Foundered);
+        match there.and_then(|s| if self.shows(g, i) { Some((s.craft.x, s.craft.y)) } else { g.place_of(i) }) {
+            Some((x, y)) => {
                 let you = g.you();
-                let b = (s.craft.x - you.craft.x).atan2(-(s.craft.y - you.craft.y));
+                let b = (x - you.craft.x).atan2(-(y - you.craft.y));
                 self.rel = wrap(b - you.craft.heading);
             }
             None => self.hold = None,
         }
     }
 
+    /// Does ship `i` show in the glass, whichever way it is pointed now?
+    fn shows(&self, g: &Game, i: usize) -> bool {
+        look(g, i, self.power()).clarity >= 1.0
+    }
+
     /// `TAB`: take the next ship in sight into the glass, nearest first.
     pub fn next(&mut self, g: &Game) -> Option<usize> {
         let you = g.you();
-        let mut seen: Vec<(f32, usize)> = (1..g.ships.len()).filter(|&i| look(g, i, self.power()).clarity >= 1.0).map(|i| ((g.ships[i].craft.x - you.craft.x).hypot(g.ships[i].craft.y - you.craft.y), i)).collect();
+        let mut seen: Vec<(f32, usize)> = (1..g.ships.len()).filter(|&i| self.shows(g, i)).map(|i| ((g.ships[i].craft.x - you.craft.x).hypot(g.ships[i].craft.y - you.craft.y), i)).collect();
         seen.sort_by(|a, b| a.0.total_cmp(&b.0));
         let at = self.hold.and_then(|h| seen.iter().position(|s| s.1 == h)).map(|k| k + 1).unwrap_or(0);
         self.hold = seen.get(at % seen.len().max(1)).map(|s| s.1);
@@ -206,8 +223,28 @@ pub fn heights(s: &Ship) -> (f32, f32) {
 pub fn eye(g: &Game) -> (f32, f32, f32) {
     let you = g.you();
     let at = you.you().and_then(|id| you.craft.scene.things.get(id)).map(|t| t.pos()).filter(|p| p.z >= you.layout.deck_z).unwrap_or(you.layout.wheel);
-    let w = you.craft.placement().cell_to_world(at);
+    eye_at(you, at)
+}
+
+/// The eye of a man standing at a cell of her decks.
+fn eye_at(s: &Ship, at: Pos) -> (f32, f32, f32) {
+    let w = s.craft.placement().cell_to_world(at);
     (w[0], w[1], w[2] - 0.5 + EYE_ABOVE_DECK)
+}
+
+/// The eye of an officer by the wheel of any ship.
+pub fn deck_eye(s: &Ship) -> (f32, f32, f32) {
+    eye_at(s, s.layout.wheel)
+}
+
+/// The eye of the lookout at her masthead.
+pub fn mast_eye(s: &Ship, tide: f32) -> (f32, f32, f32) {
+    (s.craft.x, s.craft.y, tide + 0.85 * heights(s).1)
+}
+
+/// An eye as the fog reckons it: its height above the sea as it stands, not above the mean.
+pub fn above_sea(eye: (f32, f32, f32), tide: f32) -> V3 {
+    [eye.0, eye.1, eye.2 - tide]
 }
 
 /// The day's light from the hour: full by day, dusk and dawn either side.
@@ -216,10 +253,16 @@ pub fn daylight(time: f64) -> f32 {
     ((h - 5.0).min(19.0 - h) / 1.5).clamp(0.05, 1.0)
 }
 
-/// The air between her and everything: haze, smoke, other hulls.
+/// The hulls that may stand between ship `from` and ship `to`.
+fn hulls(g: &Game, from: usize, to: usize) -> Vec<Obstacle> {
+    let tide = g.sea.tide();
+    g.ships.iter().enumerate().filter(|(i, _)| *i != from && *i != to).map(|(_, s)| Obstacle { x: s.craft.x, y: s.craft.y, radius: s.class.beam_m / 2.0, top: tide + heights(s).0 }).collect()
+}
+
+/// The air between her and everything: haze and mist, smoke, fog, other hulls.
 pub fn air(g: &Game, except: usize) -> Air {
-    let obstacles = g.ships.iter().enumerate().skip(1).filter(|(i, _)| *i != except).map(|(_, s)| Obstacle { x: s.craft.x, y: s.craft.y, radius: s.class.beam_m / 2.0, top: g.sea.tide() + heights(s).0 }).collect();
-    Air { visibility: 25_000.0, light: daylight(g.time), sea_level: g.sea.tide(), waves: g.sea.state().hs, murk: g.smoke.iter().map(|(m, _)| *m).collect(), obstacles }
+    let murk = g.smoke.iter().map(|(m, _)| *m).chain(g.fog.murks.iter().copied()).collect();
+    Air { visibility: g.fog.visibility(), light: daylight(g.time), sea_level: g.sea.tide(), waves: g.sea.state().hs, murk, obstacles: hulls(g, 0, except) }
 }
 
 /// Her breadth as seen from `bearing`: her length end-on to her beam.
@@ -230,30 +273,134 @@ pub fn breadth(s: &Ship, bearing: f32) -> f32 {
 
 /// Look at ship `i` from her quarterdeck with a glass of `power`.
 pub fn look(g: &Game, i: usize, power: f32) -> Seen {
+    look_at(g, eye(g), i, &air(g, i), power).0
+}
+
+/// How much murk (fog or smoke) on the line to her hull is worth asking whether it hides her.
+const MURKY: f32 = 0.3;
+
+/// The engine's look (`sight::look`) with the murk followed exactly. The engine takes a murk whole or
+/// not at all, by the height of the line at the middle of it; here the line, from the eye to the
+/// part of the target the engine looks at (level with the eye, or the nearest to it that shows),
+/// loses light only where it runs inside a murk and under its top: as the picture is drawn (`veil`).
+fn look_through(g: &Game, eye: (f32, f32, f32), t: &Target, air: &Air, power: f32) -> Seen {
+    let bare = Air { murk: Vec::new(), obstacles: air.obstacles.clone(), ..*air };
+    let mut seen = sight::look(eye, t, &bare, power, |x, y| g.sea.ground(x, y));
+    if seen.clarity > 0.0 && !air.murk.is_empty() {
+        let aim = t.top.min(eye.2.max(t.bottom.max(seen.hidden_below)));
+        let left = fog::through(&air.murk, above_sea(eye, air.sea_level), [t.x, t.y, aim - air.sea_level]);
+        seen.contrast *= left;
+        seen.clarity *= left;
+    }
+    seen
+}
+
+/// Look at ship `i` from `eye` through `air`, with a glass of `power`; and whether it is only her
+/// upper masts that show, over the fog or the smoke that hides her hull.
+///
+/// A look is along one line, level with the eye. Where murk lies on the line to her hull she is
+/// looked for in two places, as the first Broadside did it (`docs/legacy/07`, "tested at two
+/// heights"): her hull, and what stands of her masts over the murk she is in.
+pub fn look_at(g: &Game, eye: (f32, f32, f32), i: usize, air: &Air, power: f32) -> (Seen, bool) {
     let s = &g.ships[i];
-    let e = eye(g);
-    let b = (s.craft.x - e.0).atan2(-(s.craft.y - e.1));
+    let tide = air.sea_level;
+    let b = (s.craft.x - eye.0).atan2(-(s.craft.y - eye.1));
     let (deck, top) = heights(s);
-    let set = s.set.clamp(0.0, 1.0);
-    let t = Target { x: s.craft.x, y: s.craft.y, bottom: g.sea.tide(), top: g.sea.tide() + top, hull: deck, breadth: breadth(s, b), contrast: 0.45 + 0.3 * set };
-    sight::look(e, &t, &air(g, i), power, |x, y| g.sea.ground(x, y))
+    let contrast = 0.45 + 0.3 * s.set.clamp(0.0, 1.0);
+    let whole = Target { x: s.craft.x, y: s.craft.y, bottom: tide, top: tide + top, hull: deck, breadth: breadth(s, b), contrast };
+    let seen = look_through(g, eye, &whole, air, power);
+    if air.murk.is_empty() || fog::depth(&air.murk, above_sea(eye, tide), [s.craft.x, s.craft.y, 0.5 * deck]) < MURKY {
+        return (seen, false);
+    }
+    let hull = look_through(g, eye, &Target { top: tide + deck, ..whole }, air, power);
+    if hull.clarity >= 1.0 {
+        return (Seen { clarity: seen.clarity.min(hull.clarity), contrast: seen.contrast.min(hull.contrast), ..seen }, false);
+    }
+    // Her upper masts: from the top of the murk she lies in (or from half way up them), and if the
+    // line to there still runs through it, from higher, to her trucks.
+    let over = air.murk.iter().filter(|m| (m.x - s.craft.x).powi(2) + (m.y - s.craft.y).powi(2) < m.radius * m.radius).map(|m| m.top).fold(deck + 0.5 * (top - deck), f32::max);
+    for up in [0.0, 0.4, 0.8] {
+        let from = over + up * (top - over);
+        if top - from < 1.0 {
+            break;
+        }
+        let masts = look_through(g, eye, &Target { bottom: tide + from, hull: 0.0, breadth: 0.8 * s.class.beam_m, ..whole }, air, power);
+        if masts.clarity >= 1.0 {
+            return (Seen { hull_down: true, hidden_below: masts.hidden_below.max(tide + from), ..masts }, true);
+        }
+    }
+    (Seen { clarity: seen.clarity.min(hull.clarity), contrast: seen.contrast.min(hull.contrast), showing: 0.0, ..seen }, false)
+}
+
+/// The least light a lookout's eye works by: used to the dark, he makes out a hull under bare poles
+/// at about three cables on a black night, and a ship under sail at a mile or two.
+const NIGHT_EYE: f32 = 0.3;
+
+/// What the lookouts of ship `from` make of ship `to` (SGT-02): the man at the masthead by eye, or
+/// the officers on deck, whichever sees her the better. Haze, mist and fog, land, other hulls, the
+/// curve of the sea and the dark all tell. Powder smoke does not: they mark her flashes and her
+/// trucks over it (the glass and the signals do suffer from it).
+pub fn lookout(g: &Game, from: usize, to: usize) -> Option<Kind> {
+    let air = Air {
+        visibility: g.fog.visibility(),
+        light: daylight(g.time).max(NIGHT_EYE),
+        sea_level: g.sea.tide(),
+        waves: g.sea.state().hs,
+        murk: g.fog.murks.clone(),
+        obstacles: hulls(g, from, to),
+    };
+    let s = &g.ships[from];
+    let aloft = classify(&look_at(g, mast_eye(s, air.sea_level), to, &air, 1.0).0);
+    if aloft == Some(Kind::Hull) {
+        return aloft;
+    }
+    classify(&look_at(g, deck_eye(s), to, &air, 1.0).0).filter(|k| *k == Kind::Hull).or(aloft)
+}
+
+/// Does fog hide ship `to` from the guns of ship `from`? A gun captain lays on what he can see of
+/// her from the deck, her hull or her masts over the bank; where he can see nothing he has no mark.
+/// (Fog alone: he fires at the flashes through powder smoke, as he always has here.)
+pub fn fog_hides(g: &Game, from: usize, to: usize) -> bool {
+    if g.fog.murks.is_empty() || from == to {
+        return false;
+    }
+    let air = Air { visibility: g.fog.visibility(), light: 1.0, sea_level: g.sea.tide(), waves: 0.0, murk: g.fog.murks.clone(), obstacles: Vec::new() };
+    look_at(g, deck_eye(&g.ships[from]), to, &air, 1.0).0.clarity < 1.0
+}
+
+/// Does fog lie between the mastheads of two ships, thick enough to keep the flags of one from the other?
+/// (The reason given when a signal goes unread; smoke or distance may be another.)
+pub fn fog_between(g: &Game, a: usize, b: usize) -> bool {
+    let tide = g.sea.tide();
+    let aloft = |i: usize| above_sea(mast_eye(&g.ships[i], tide), tide);
+    fog::through(&g.fog.murks, aloft(a), aloft(b)) < 0.3
+}
+
+/// Can something at a place in the sea space (a flash, a splash) be seen through the fog by ship
+/// `from`, from her masthead or her deck?
+pub fn shows_through(g: &Game, from: usize, at: V3) -> bool {
+    if g.fog.murks.is_empty() {
+        return true;
+    }
+    let (s, tide) = (&g.ships[from], g.sea.tide());
+    let at = [at[0], at[1], (at[2] - tide).max(1.0)];
+    [mast_eye(s, tide), deck_eye(s)].into_iter().any(|e| fog::depth(&g.fog.murks, above_sea(e, tide), at) < 3.0)
 }
 
 /// The flags at ship `to`'s masthead as a lookout of ship `from` makes them
 /// out, from his own masthead, through a glass of `power` (SIG-05): a small
-/// bright target a few metres tall at her trucks. Other ships' hulls and
-/// powder smoke across the line, the haze, the curve of the sea and the
-/// light all tell, as for any look. `clarity` of `signals::LEGIBLE` or more
-/// is flags that can be read.
+/// bright target a few metres tall at her trucks. Other ships' hulls, powder
+/// smoke and fog across the line (SIG-06), the haze, the curve of the sea and
+/// the light all tell, as for any look; a bank lower than the line from masthead
+/// to masthead does not. `clarity` of `signals::LEGIBLE` or more is flags that
+/// can be read.
 pub fn look_flag(g: &Game, from: usize, to: usize, power: f32) -> Seen {
-    let (a, b) = (&g.ships[from], &g.ships[to]);
+    let b = &g.ships[to];
     let tide = g.sea.tide();
-    let eye = (a.craft.x, a.craft.y, tide + 0.85 * heights(a).1);
     let (_, top) = heights(b);
     let t = Target { x: b.craft.x, y: b.craft.y, bottom: tide + top - FLAG_DEEP, top: tide + top, hull: 0.0, breadth: FLAG_BREADTH, contrast: FLAG_CONTRAST };
-    let obstacles = g.ships.iter().enumerate().filter(|(i, _)| *i != from && *i != to).map(|(_, s)| Obstacle { x: s.craft.x, y: s.craft.y, radius: s.class.beam_m / 2.0, top: tide + heights(s).0 }).collect();
-    let air = Air { obstacles, ..air(g, to) };
-    sight::look(eye, &t, &air, power, |x, y| g.sea.ground(x, y))
+    let air = Air { obstacles: hulls(g, from, to), ..air(g, to) };
+    look_through(g, mast_eye(&g.ships[from], tide), &t, &air, power)
 }
 
 /// A hoist of flags: about four metres deep and as many wide, bright against the sky.
@@ -292,12 +439,20 @@ pub fn what(s: &Ship, seen: &Seen) -> String {
 /// "a brig, hull up, bearing NNE, about 150 m" - and, if she is close
 /// enough to tell, how she lies.
 pub fn report_one(g: &Game, i: usize, power: f32) -> Option<String> {
-    let seen = look(g, i, power);
+    let (seen, over) = look_at(g, eye(g), i, &air(g, i), power);
     if seen.clarity < 1.0 {
         return None;
     }
     let s = &g.ships[i];
-    let state = if seen.hull_down { "hull down" } else { "hull up" };
+    let state = if over {
+        // What hides her hull: fog if there is any on the line to it, else powder smoke.
+        let e = above_sea(eye(g), g.sea.tide());
+        if fog::depth(&g.fog.murks, e, [s.craft.x, s.craft.y, 1.0]) >= MURKY { "her upper masts over the fog" } else { "her upper masts over the smoke" }
+    } else if seen.hull_down {
+        "hull down"
+    } else {
+        "hull up"
+    };
     let mut line = format!("{}, {state}, bearing {}, {}", what(s, &seen), points(seen.bearing), range_words(seen.range));
     if seen.clarity >= 3.0 && seen.size / sight::EYE_ANGLE >= 30.0 {
         line += &format!("; {}", aspect_words(s.craft.heading, seen.bearing));
@@ -323,8 +478,27 @@ pub fn report(g: &Game, gl: &Glass) -> Vec<String> {
         })
         .collect();
     inside.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let out: Vec<String> = inside.iter().filter_map(|&(_, i)| report_one(g, i, gl.power())).collect();
+    let mut out: Vec<String> = inside.iter().filter_map(|&(_, i)| report_one(g, i, gl.power())).collect();
+    out.extend(fog_that_way(g, gl));
     if out.is_empty() { vec!["Nothing to be made out that way.".into()] } else { out }
+}
+
+/// What the glass shows of the weather that way (SGT-14, as far as there is weather to see): fog all
+/// round, or the face of a bank across the middle of the field, how far off and how high.
+pub fn fog_that_way(g: &Game, gl: &Glass) -> Option<String> {
+    let e = above_sea(eye(g), g.sea.tide());
+    let b = gl.bearing(g);
+    let far = g.fog.reach(e, b);
+    if far >= 0.75 * g.fog.visibility() || g.fog.murks.is_empty() {
+        return None;
+    }
+    if g.fog.inside {
+        return Some(format!("Fog: nothing to be made out that way beyond {}.", range_words(far)));
+    }
+    // Its face, where the light first begins to go in earnest, and its top behind that.
+    let dir = (b.sin(), -b.cos());
+    let (face, top) = g.fog.murks.iter().filter(|m| m.visibility < fog::IN_FOG).filter_map(|m| fog::chord(m, e, dir, 0.0, FAR).map(|c| (c.0, m.top))).fold((FAR, 0.0f32), |a, b| (a.0.min(b.0), a.1.max(b.1)));
+    (face < far).then(|| format!("A fog bank that way, {} off, its top about {top:.0} m above the sea.", range_words(face)))
 }
 
 // ---------------------------------------------------------------- picture
@@ -335,6 +509,18 @@ const HULL: Rgb = Rgb(156, 112, 66);
 const CANVAS: Rgb = Rgb(236, 232, 218);
 const MAST: Rgb = Rgb(200, 162, 104);
 const MARK: Rgb = Rgb(250, 232, 170);
+/// Fog by day, wherever it is drawn (the glass, the chart, the ship pane): the legacy grey, a shade
+/// bluer, so that on its way to the engine's fixed palette it passes through no ink but greys.
+pub const FOG: Rgb = Rgb(146, 153, 168);
+/// As far as a line of sight need be followed (m).
+const FAR: f32 = 30_000.0;
+
+/// The ground of a cell of sea fading into fog (`face`) that hides `hid` of it (0..1). Less than a
+/// quarter is not shown, and more than that at once by a third: a blue sea greyed by less than that
+/// snaps to a brighter blue in the engine's fixed palette.
+pub fn fade(bg: Rgb, face: Rgb, hid: f32) -> Rgb {
+    if hid < 0.28 { bg } else { bg.lerp(face, hid.max(0.36)) }
+}
 
 /// Fade a colour into the haze over `d` metres.
 fn hazed(c: Rgb, d: f32, vis: f32, light: f32) -> Rgb {
@@ -458,11 +644,13 @@ pub fn draw(f: &mut Frame, g: &Game, gl: &Glass, r: Rect, bg: Rgb) {
             }
         }
     }
+    veil(f, &air, &fld, r, above_sea(e, air.sea_level), &depth);
     // The reticle, on the horizontal down the middle.
     let (mc, mr) = (r.w / 2, (fld.row(0.0).round() as i32).clamp(0, r.h - 3));
     let mark = |f: &mut Frame, c: i32, row: i32, ch: char| {
         if c >= 0 && row >= 0 && c < r.w && row < r.h - 1 {
-            f.set(r.x + c, r.y + row, Cell::new(ch, MARK, bg));
+            let under = f.get(r.x + c, r.y + row).bg;
+            f.set(r.x + c, r.y + row, Cell::new(ch, MARK, under));
         }
     };
     for k in 3..=5 {
@@ -475,6 +663,7 @@ pub fn draw(f: &mut Frame, g: &Game, gl: &Glass, r: Rect, bg: Rgb) {
     }
     mark(f, mc, mr, '+');
     let note = match gl.hold.and_then(|i| g.ships.get(i)) {
+        Some(s) if !g.in_sight(s.id) && !gl.shows(g, s.id) => format!(" the {}  lost to sight ", s.name),
         Some(s) => {
             let b = (s.craft.x - e.0).atan2(-(s.craft.y - e.1));
             format!(" the {}  {}  {} ", s.name, range_words((s.craft.x - e.0).hypot(s.craft.y - e.1)), aspect_short(s.craft.heading, b))
@@ -495,6 +684,37 @@ pub fn draw(f: &mut Frame, g: &Game, gl: &Glass, r: Rect, bg: Rgb) {
         let x = (frac * r.w as f32) as i32 - s.len() as i32 / 2;
         if x >= 0 && x + s.len() as i32 <= r.w {
             f.text(r.x + x, foot, &s, Rgb(214, 206, 180), bg);
+        }
+    }
+}
+
+/// Fog and smoke over the picture: each cell fades into them by how much of them its line of sight
+/// passes through before it comes to what is drawn there (`depth`), and to the sky over their tops.
+/// So a bank is a grey wall standing on the sea, and a ship's masts stand out of a low one.
+fn veil(f: &mut Frame, air: &Air, fld: &Field, r: Rect, eye: V3, depth: &[f32]) {
+    let face = FOG.scale(0.15 + 0.85 * air.light);
+    for c in 0..r.w {
+        let b = fld.bearing_of(c);
+        let dir = (b.sin(), -b.cos());
+        // Those that lie that way at all, whatever their tops.
+        let there: Vec<&Murk> = air.murk.iter().filter(|m| fog::chord(m, [eye[0], eye[1], 0.0], dir, 0.0, FAR).is_some()).collect();
+        if there.is_empty() {
+            continue;
+        }
+        for row in 0..r.h - 1 {
+            let climb = fld.elevation_of(row).tan();
+            let at = depth[(row * r.w + c) as usize];
+            let thing = at < f32::MAX;
+            // The sea is as far off as the line takes to come down to it; the sky is beyond everything.
+            let far = if thing { at } else if at == f32::MAX && climb < 0.0 { (eye[2] / -climb).min(FAR) } else { FAR };
+            let taken: f32 = there.iter().filter_map(|m| fog::chord(m, eye, dir, climb, far).map(|(a, b)| fog::sigma(m.visibility) * (b - a))).sum();
+            let hid = 1.0 - (-taken).exp();
+            if hid < 0.05 {
+                continue;
+            }
+            let old = f.get(r.x + c, r.y + row);
+            let ch = if hid > if thing { 0.98 } else { 0.6 } { ' ' } else { old.ch };
+            f.set(r.x + c, r.y + row, Cell::new(ch, old.fg.lerp(face, hid * if thing { 0.7 } else { 1.0 }), old.bg.lerp(face, hid)));
         }
     }
 }

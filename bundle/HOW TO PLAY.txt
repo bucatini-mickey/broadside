@@ -14,9 +14,11 @@ THE SCREEN
   Left:   the ship pane. Your ship from above, bow up; men, guns, hatches, sea.
           PgUp/PgDn show the other levels (gundecks, orlop, hold).
   Right:  the CHART (north up), then the status strip: time, heading, speed and the
-          wind on her; the weather ("wind S by W, force 5, veering; a puff"); her
-          orders and sail. Then one of six panels: 1 LOG, 2 CREW, 3 ORDERS,
-          4 SIGNALS, 5 SHIP, 6 KEYS.
+          wind on her; the weather ("wind S by W, force 5, veering; a puff", "a fog
+          bank NNW, about 450 m"); her orders and sail. Then one of six panels:
+          1 LOG, 2 CREW, 3 ORDERS, 4 SIGNALS, 5 SHIP, 6 KEYS.
+          The chart shows what your lookouts see: fog is grey, and a ? is where a
+          ship was last seen before she was lost to sight.
   Glyphs: @ you; & officers; g gun captains; t topmen; x marines;
           b bosun's and carpenter's mates; , boys; o the rest.
 
@@ -75,8 +77,17 @@ THE DEMOS: what to look at
   6 The glass
       The glass is up, held on an enemy brig: hull, masts, canvas, the horizon.
       Tab for the cutter, T to look by eye, Esc to put it down.
+  7 Fog
+      Your sloop and a brig in company, a frigate coming down on you, and a fog
+      bank (grey on the chart) rolling down the wind. It has the brig already, and
+      she cannot read the signal you are making (4). In about a minute and a half
+      it closes round you: you see about 100 m, your guns have no mark, and the
+      frigate loses you too. Hold your course and she finds you close aboard; turn
+      away in the fog (D five times) and she comes out of it a good way off.
+      Try t and the arrows to look at the bank through the glass. It has gone by
+      in about five minutes (. for faster time).
 
 NOT IN THIS BUILD
-  Fog, squalls and rain (the wind drifts, gusts and comes round, but nobody
-  reefs), the parallax view, meals and grog, morale, the surgeon, tacking as
-  an evolution, a campaign. See STATUS.md.
+  Squalls and rain (the wind drifts, gusts and comes round and fog comes down it,
+  but nobody reefs), the parallax view, meals and grog, morale, the surgeon,
+  tacking as an evolution, a campaign. See STATUS.md.

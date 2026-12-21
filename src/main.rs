@@ -4,13 +4,13 @@
 //!     cargo run --release -- --scenario action --ticks 600 --snapshot out.html
 //!     cargo run --release -- --scenario action --bench 600
 //!
-//! Scenarios: action, frigates, odds, squadron, line, free (a brig; --class <key> for another).
+//! Scenarios: action, frigates, odds, squadron, line, fog, free (a brig; --class <key> for another).
 //! `--signal <n>` makes signal number n to the squadron as the bench begins (`--panel signals` shows it).
-//! `--demo <combat|boarding|line|crew|squadron|glass>` starts a demo (`broadside::demo`); with
+//! `--demo <combat|boarding|line|crew|squadron|glass|fog>` starts a demo (`broadside::demo`); with
 //! `--bench` or `--snapshot` it runs that demo headless. `--steady-wind` holds the wind as the
 //! scenario set it (the old constant wind), to compare a run with and without the weather;
 //! `--strip <secs>` prints the status strip's conning and weather rows every so many game seconds
-//! of a bench.
+//! of a bench. `--fog` lays a fog bank a few cables to windward of you in any scenario.
 
 
 use broadside::game::{Game as World_, Scenario, SECS};
@@ -57,7 +57,7 @@ struct App {
 
 fn main_menu() -> Menu {
     Menu::new(vec![
-        ("Demos: start here".into(), "Combat, boarding, a 74's lower gundeck, the ship and her people, a squadron by signal, the glass: each set up so something happens at once, and the log says what to look at.".into()),
+        ("Demos: start here".into(), "Combat, boarding, a 74's lower gundeck, the ship and her people, a squadron by signal, the glass, fog: each set up so something happens at once, and the log says what to look at.".into()),
         ("Single action: brig against brig".into(), "Two 14-gun brigs off an island, a fresh breeze from the southward that will not stay there. Beat to quarters, close her, and fight her guns with yours.".into()),
         ("Frigate duel".into(), "Two 38-gun frigates, 284 men apiece: the classic single-ship action of the age.".into()),
         ("Against the odds".into(), "Your 18-gun sloop against a brig and a cutter that mean to take you between them.".into()),
@@ -260,14 +260,17 @@ impl App {
                 if n > 1 {
                     let cur = g.ships[0].orders.target.unwrap_or(0);
                     let mut next = cur;
+                    let enemy = |c: usize| c != 0 && !g.ships[c].struck && g.ships[c].faction != g.ships[0].faction;
                     for k in 1..=n {
                         let c = (cur + k) % n;
-                        if c != 0 && !g.ships[c].struck && g.ships[c].faction != g.ships[0].faction {
+                        if enemy(c) && g.in_sight(c) {
                             next = c;
                             break;
                         }
                     }
-                    if next != 0 {
+                    if !(1..n).any(|c| enemy(c) && g.in_sight(c)) {
+                        ui.message = "There is no enemy in sight to lay the guns on.".into();
+                    } else if next != 0 {
                         g.ships[0].orders.target = Some(next);
                         let name = g.ships[next].name.clone();
                         g.say(format!("The guns are to be laid on the {name}."), Rgb(232, 196, 96));
@@ -416,6 +419,7 @@ fn scenario_from(s: &str, class: Option<&str>) -> Scenario {
         "odds" => Scenario::Odds,
         "squadron" => Scenario::Squadron,
         "line" => Scenario::TheLine,
+        "fog" => Scenario::Fog,
         "free" => {
             let classes = data::load_all();
             let i = class.and_then(|k| classes.iter().position(|c| c.key == k)).unwrap_or(2);
@@ -423,6 +427,12 @@ fn scenario_from(s: &str, class: Option<&str>) -> Scenario {
         }
         _ => Scenario::Action,
     }
+}
+
+/// `--fog`: a thick bank half a mile long, its face three cables to windward of you.
+fn fog_to_windward(g: &mut World_) {
+    let you = (g.ships[0].craft.x, g.ships[0].craft.y);
+    g.lay_fog(you, 550.0, 900.0, 350.0, 30.0, 90.0);
 }
 
 fn main() -> io::Result<()> {
@@ -454,6 +464,9 @@ fn main() -> io::Result<()> {
         if flag("--steady-wind") {
             // The old constant wind, to compare a run with and without the weather.
             g.weather = weather::Weather::steady(g.wind, g.time);
+        }
+        if flag("--fog") {
+            fog_to_windward(&mut g);
         }
         if flag("--alongside") {
             // Set the first two ships rail to rail, closing slowly, so they foul (for watching boarding headless).
@@ -547,6 +560,9 @@ fn main() -> io::Result<()> {
         }
         if flag("--steady-wind") {
             g.weather = weather::Weather::steady(g.wind, g.time);
+        }
+        if flag("--fog") {
+            fog_to_windward(&mut g);
         }
         if let Some(number) = arg("--signal").and_then(|s| s.parse::<u8>().ok()) {
             g.ships[0].orders.signal = Some(Request { number, to: Addressee::Squadron, reply: false });

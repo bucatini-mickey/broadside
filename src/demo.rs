@@ -13,6 +13,7 @@ use crate::game::{Game, Scenario};
 use crate::glass::{self, Glass};
 use crate::screen::{Mode, Panel, Ui};
 use crate::ship::Fire;
+use crate::signals::{Addressee, Request};
 use tachyon::prelude::Rgb;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,9 +30,11 @@ pub enum Demo {
     Squadron,
     /// A sloop sights a brig and a cutter: the glass.
     Glass,
+    /// A bank comes down the wind on your sloop, the brig in company and the frigate that wants you both.
+    Fog,
 }
 
-pub const DEMOS: [Demo; 6] = [Demo::Combat, Demo::Boarding, Demo::Line, Demo::Crew, Demo::Squadron, Demo::Glass];
+pub const DEMOS: [Demo; 7] = [Demo::Combat, Demo::Boarding, Demo::Line, Demo::Crew, Demo::Squadron, Demo::Glass, Demo::Fog];
 
 impl Demo {
     /// The word for it on the command line (`--demo combat`).
@@ -43,6 +46,7 @@ impl Demo {
             Demo::Crew => "crew",
             Demo::Squadron => "squadron",
             Demo::Glass => "glass",
+            Demo::Fog => "fog",
         }
     }
 
@@ -58,6 +62,7 @@ impl Demo {
             Demo::Crew => "The ship and her people",
             Demo::Squadron => "Commanding a squadron",
             Demo::Glass => "The glass",
+            Demo::Fog => "Fog",
         }
     }
 
@@ -69,6 +74,7 @@ impl Demo {
             Demo::Crew => "A frigate on passage at 11:57, the larboard watch below in their hammocks. At noon the watch changes; beat to quarters (b) and watch the bill.",
             Demo::Squadron => "Your sloop and two brigs against two brigs. The SIGNALS panel is open: make No. 2 (form line), then No. 1 (engage).",
             Demo::Glass => "Your sloop sights a brig and a cutter. The glass is up and held on the brig: Tab for the next ship, arrows to sweep, Esc to put it down.",
+            Demo::Fog => "A fog bank rolls down on your sloop. It has just taken the brig in company, who cannot read your signal; a frigate is coming down on you, and loses you in it.",
         }
     }
 
@@ -110,6 +116,12 @@ impl Demo {
                 "Look at: hull, masts and canvas; she drops below the horizon by range; the report says what she is, her bearing in points and range.",
                 "Try: Tab holds the next ship; T looks by eye (70 deg); Esc puts the glass down and the chart shows where it was pointed.",
             ],
+            Demo::Fog => &[
+                "DEMO. A fog bank (grey on the chart) is rolling down the wind on you. It has the brig in company already: the ? is where she was last seen.",
+                "Look at: SIGNALS (4): your No. 7 is going up to her, and she cannot make it out for the fog. The strip and the log say how far you see.",
+                "Look at: in a minute or two it closes round you, and the frigate loses you too: guns fall quiet, and she steers for where you should be.",
+                "Try: once it hides you, turn away (D five times, to SW by W): hold on and she finds you close aboard. t looks at the bank through the glass.",
+            ],
         }
     }
 }
@@ -142,6 +154,7 @@ pub fn setup(d: Demo, seed: u64) -> (Game, Ui) {
         }
         Demo::Squadron => Game::new(Scenario::Squadron, seed),
         Demo::Glass => Game::new(Scenario::Odds, seed),
+        Demo::Fog => Game::new(Scenario::Fog, seed),
     };
     let mut ui = Ui::new(&g);
     match d {
@@ -188,6 +201,23 @@ pub fn setup(d: Demo, seed: u64) -> (Game, Ui) {
         }
         Demo::Crew => ui.panel = Panel::Crew,
         Demo::Squadron => ui.panel = Panel::Signals,
+        Demo::Fog => {
+            // You are at quarters with the frigate for your mark, and hold your course.
+            let you = &mut g.ships[0];
+            you.orders.quarters = true;
+            you.orders.target = Some(2);
+            you.orders.fire = Fire::AtWill;
+            // Run on until the bank has the brig, and only then call her within hail.
+            for _ in 0..360 {
+                if !g.in_sight(1) {
+                    break;
+                }
+                g.tick();
+            }
+            g.ships[0].orders.signal = Some(Request { number: 7, to: Addressee::Ship(1), reply: false });
+            // The whole of the bank is to be seen on the chart.
+            ui.mpc = 75.0;
+        }
         Demo::Glass => {
             ui.mode = Mode::Glass;
             ui.glass = Glass::new(true);
