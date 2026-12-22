@@ -12,9 +12,11 @@ use crate::data::ShipClass;
 use crate::drill::{self, GunState, Store, DRILL, READY};
 use crate::fall::{self, Splash};
 use crate::hull::{self, GunSlot, Kinds, Layout};
+use crate::mess::{self, Mess};
 use crate::rigging::{self, Gave, Rigging};
 use crate::signals::{self, Flying, Hoisting, Reading, Request};
 use crate::squall::Coming;
+use crate::stores::{self, Goods, Stores};
 use std::f32::consts::{PI, TAU};
 use tachyon::ballistics::{elevation_for, Shot};
 use tachyon::craft::Craft;
@@ -110,8 +112,10 @@ pub struct Ship {
     /// The squall she has to reckon with, as far as her own lookouts have seen it coming (ENV-04).
     /// Set by the game every tick.
     pub coming: Option<Coming>,
-    pub powder: u32,
-    pub shot: u32,
+    /// What is in her hold: victuals, water, powder and shot, cask by cask (SHP-11).
+    pub stores: Stores,
+    /// Her people's meals: the one that is on, and the next (LIF-05).
+    pub mess: Mess,
     pub struck: bool,
     /// Guns waiting to fire in a ripple: (gun, seconds).
     pub ripple: Vec<(usize, f32)>,
@@ -198,6 +202,8 @@ impl Ship {
         let (mut craft, layout, kinds) = (built.craft, built.layout, built.kinds);
         let (name, meaning) = culture.ship(&mut rng);
         craft.name = name.clone();
+        let store_kinds = stores::register(&mut craft.scene.things);
+        let stores = stores::victual(&mut craft, &layout, class, &store_kinds, class.victual_days);
         let crew_kinds = crew::kinds(&mut craft.scene.things);
         let per_gun: Vec<usize> = layout.guns.iter().map(|g| hull::battery(class, g).crew()).collect();
         let mut people = crew::company(culture, class.max_crew as usize, layout.guns.len(), &per_gun, &mut rng);
@@ -222,8 +228,8 @@ impl Ship {
             press: 0.0,
             heel: 0.0,
             coming: None,
-            powder: 0,
-            shot: 0,
+            stores,
+            mess: Mess::default(),
             struck: false,
             ripple: Vec::new(),
             player,
@@ -248,8 +254,6 @@ impl Ship {
             last_watch: -1,
             hove_side: None,
         };
-        ship.powder = ship.guns.len() as u32 * 40;
-        ship.shot = ship.guns.len() as u32 * 40;
         // Embark the company, the men who matter on deck first.
         let order = |p: &Person| match p.role {
             Role::Captain => 0,
@@ -408,9 +412,12 @@ impl Ship {
     }
 
     /// Send everyone to their places: stations at quarters; otherwise the
-    /// watch on deck about the ship, the watch below in their hammocks.
+    /// watch on deck about the ship, the watch below in their hammocks. While a
+    /// meal is on (`mess`) the watch whose turn it is goes to table, and the other has the deck.
     pub fn assign(&mut self, quarters: bool) {
-        let watch = (self.craft.scene.clock.hour() / 4.0) as i32 % 2;
+        let meal = self.mess.at_table().filter(|_| !quarters).map(|m| (!m.starboard, m.seats.clone()));
+        let dining = meal.is_some();
+        let (deck, seats) = meal.unwrap_or_else(|| (crew::starboard_has_the_deck(self.craft.scene.clock.hour()), Vec::new()));
         let mut berth = 0usize;
         for i in 0..self.people.len() {
             let p = self.people[i].clone();
@@ -421,8 +428,12 @@ impl Ship {
             if self.player && p.role == Role::Captain {
                 continue;
             }
-            let on_deck = quarters || matches!(p.role, Role::Captain | Role::Lieutenant | Role::Midshipman | Role::Helmsman) || (p.starboard_watch == (watch == 0));
-            let task = if on_deck {
+            self.people[i].errand = None;
+            let seat = seats.get(i).copied().flatten();
+            let on_deck = quarters || matches!(p.role, Role::Captain | Role::Lieutenant | Role::Midshipman | Role::Helmsman) || (dining && p.role == Role::Cook) || p.starboard_watch == deck;
+            let task = if let Some(at) = seat {
+                Task::Stay { at }
+            } else if on_deck {
                 match self.station_of(&p, quarters) {
                     Some(at) if quarters => Task::Stay { at },
                     Some(at) => Task::Work { at, radius: 1 },
@@ -439,7 +450,7 @@ impl Ship {
                 c.mind.next_think = 0;
                 c.mind.path.clear();
                 c.mind.goal = Goal::Idle(0);
-                if quarters {
+                if quarters || seat.is_some() {
                     c.mind.asleep = false;
                 }
             }
@@ -486,6 +497,7 @@ impl Ship {
     /// Walk these men (places in `people`) to `rail` and have them work there.
     pub fn send_to(&mut self, hands: &[usize], rail: Pos) {
         for &i in hands {
+            self.people[i].errand = None;
             if let Some(id) = self.people[i].thing {
                 if let Some(c) = self.craft.scene.life.get_mut(id) {
                     c.mind.routine = Routine::new().with(0.0, 24.0, Task::Work { at: rail, radius: 1 });
@@ -666,14 +678,14 @@ impl Ship {
             return fired;
         }
         // Quarters: send them to their stations when the order changes, and
-        // change the watch every four hours.
+        // change the watch every four hours. Meals: they are called to table, and from it (LIF-05).
         let watch = (self.craft.scene.clock.hour() / 4.0) as i32;
-        if self.orders.quarters != self.last_quarters || (!self.orders.quarters && watch != self.last_watch) {
-            if self.orders.quarters && !self.last_quarters {
-                self.note("The drum beats to quarters.", false);
-            } else if !self.orders.quarters && self.last_quarters {
-                self.note("Stand down from quarters.", false);
-            }
+        let drum = self.orders.quarters != self.last_quarters;
+        if drum {
+            self.note(if self.orders.quarters { "The drum beats to quarters." } else { "Stand down from quarters." }, false);
+        }
+        let called = mess::step(self, dt);
+        if drum || called || (!self.orders.quarters && watch != self.last_watch) {
             self.assign(self.orders.quarters);
             self.last_quarters = self.orders.quarters;
             self.last_watch = watch;
@@ -910,9 +922,11 @@ impl Ship {
                 self.guns[g].waiting = "no crew at her";
                 continue;
             }
-            if let Some(store) = step.takes {
-                let left = if store == Store::Powder { self.powder } else { self.shot };
-                if left == 0 && self.guns[g].done == 0.0 {
+            // Powder comes from the barrels in the magazine and shot from the lockers in the hold (SHP-11).
+            if let Some(store) = step.takes.filter(|_| self.guns[g].done == 0.0) {
+                let b = hull::battery(&self.class, &slot);
+                let has = if store == Store::Powder { self.stores.left(Goods::Powder) > 0.99 * stores::charge(b) } else { self.stores.balls(b.pounds()) > 0 };
+                if !has {
                     self.guns[g].waiting = if store == Store::Powder { "no powder" } else { "no shot" };
                     continue;
                 }
@@ -930,9 +944,14 @@ impl Ship {
             }
             self.guns[g].done += dt;
             if self.guns[g].done >= self.guns[g].needs {
+                let (b, things) = (hull::battery(&self.class, &slot), &mut self.craft.scene.things);
                 match step.takes {
-                    Some(Store::Powder) => self.powder = self.powder.saturating_sub(1),
-                    Some(Store::Shot) => self.shot = self.shot.saturating_sub(1),
+                    Some(Store::Powder) => {
+                        self.stores.draw(things, Goods::Powder, stores::charge(b));
+                    }
+                    Some(Store::Shot) => {
+                        self.stores.ball(things, b.pounds());
+                    }
                     None => {}
                 }
                 if self.guns[g].step == READY - 1 {
@@ -1167,6 +1186,13 @@ impl Ship {
     pub fn alter_course(&mut self, by: f32) {
         let c = self.orders.course.unwrap_or(self.craft.heading);
         self.orders.course = Some((c + by).rem_euclid(TAU));
+    }
+
+    /// Rounds of powder and of shot she has left: the powder in the magazine by what her guns take of it
+    /// on the average, and the balls of every weight in the lockers.
+    pub fn ammunition(&self) -> (u32, u32) {
+        let charge: f32 = self.layout.guns.iter().map(|g| stores::charge(hull::battery(&self.class, g))).sum::<f32>() / self.guns.len().max(1) as f32;
+        ((self.stores.left(Goods::Powder) / charge.max(0.1)).round() as u32, self.stores.left(Goods::Shot).round() as u32)
     }
 
     /// The guns that bear on a side and are ready, and how many there are.

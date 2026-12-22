@@ -19,10 +19,12 @@ use crate::fall::{self, Prediction};
 use crate::fog;
 use crate::game::Game;
 use crate::glass::{self, Glass};
+use crate::mess;
 use crate::rigging;
 use crate::ship::{wrap, Fire, Ship};
 use crate::signals::{self, Addressee, Request};
 use crate::squall::{self, Squall, Told};
+use crate::stores::{self, figure};
 use crate::weather;
 use std::f32::consts::{PI, TAU};
 use tachyon::ballistics::{Placement, V3};
@@ -720,7 +722,7 @@ fn draw_strip(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
     f.text_clip(r.x, r.y, r.w, &format!(" {}", conning_line(g)), t.title, bg);
     f.text_clip(r.x, r.y + 1, r.w, &format!(" {}", weather_line(g)), if you.coming.is_some() { t.warn } else { weather::SKY }, bg);
     let course = you.orders.course.map(|c| format!("course {} {:03.0}", points(c), c.rem_euclid(TAU).to_degrees())).unwrap_or("helm lashed".into());
-    let q = if you.orders.quarters { "AT QUARTERS" } else { "stood down" };
+    let q = if you.orders.quarters { "AT QUARTERS".to_string() } else { mess::words(you).unwrap_or("stood down".into()) };
     let fire = match you.orders.fire {
         Fire::Hold => "hold fire",
         Fire::AtWill => "fire as they bear",
@@ -763,9 +765,11 @@ pub fn look_at(g: &Game, p: Pos) -> Vec<(String, Rgb)> {
     let you = g.you();
     let scene = &you.craft.scene;
     let mut out: Vec<(String, Rgb)> = Vec::new();
-    for line in tachyon::view::inspect::describe(scene, p) {
+    // (What is stowed there is told with what is in it, below.)
+    for line in tachyon::view::inspect::describe(scene, p).into_iter().filter(|l| !stores::is_store(l.trim_start_matches("  on it: "))) {
         out.push((line, Rgb(206, 206, 212)));
     }
+    out.extend(you.stores.look(&scene.things, p).into_iter().map(|l| (l, Rgb(226, 200, 150))));
     for (id, _) in scene.things.at(p) {
         if scene.life.get(id).is_some() {
             if let Some(person) = you.people.iter().find(|q| q.thing == Some(id)) {
@@ -854,6 +858,7 @@ fn draw_crew(f: &mut Frame, g: &Game, ui: &mut Ui, r: Rect) {
             now += &format!("; has lost {} hand(s), {} foot/feet, {} eye(s)", p.lost.hands, p.lost.feet, p.lost.eyes);
         }
         lines.push((now, if p.fear > 0.3 { t.warn } else { t.dim }));
+        lines.extend(needs_line(you, p).map(|(s, bad)| (s, if bad { t.warn } else { t.dim })));
         if let Some(id) = p.thing {
             let mut d = you.craft.scene.life.describe(&you.craft.scene.things, id);
             d.retain(|(s, _)| !s.is_empty());
@@ -864,6 +869,18 @@ fn draw_crew(f: &mut Frame, g: &Game, ui: &mut Ui, r: Rect) {
             f.text_clip(r.x, y + k as i32, r.w, s, *c, t.bg);
         }
     }
+}
+
+/// How hungry, thirsty and tired a man is, and when he last ate; and whether he is in want (LIF-09):
+/// "Hunger 12%, thirst 20%, tired 31%; had his dinner at 12:08". None for one who is not embarked.
+pub fn needs_line(ship: &Ship, p: &crate::crew::Person) -> Option<(String, bool)> {
+    let n = &p.thing.and_then(|id| ship.craft.scene.life.get(id)).filter(|c| c.alive)?.needs;
+    let ate = p.ate.map(|a| {
+        let part = if a.share < 0.95 { format!("{:.0}% of ", a.share * 100.0) } else { String::new() };
+        format!("; had {part}his {} at {}", a.meal.name(), weather::clock(a.at))
+    });
+    let line = format!("Hunger {:.0}%, thirst {:.0}%, tired {:.0}%{}", n.hunger * 100.0, n.thirst * 100.0, n.fatigue * 100.0, ate.unwrap_or_default());
+    Some((line, n.hunger > 0.6 || n.thirst > 0.6))
 }
 
 fn draw_orders(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
@@ -880,7 +897,8 @@ fn draw_orders(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
     if you.orders.heave_to {
         lines.push(("Hove to: the foretopsail aback, her head held off the wind.".into(), t.warn));
     }
-    lines.push((format!("Quarters: {}", if you.orders.quarters { "the people are at their stations" } else { "stood down; the watch below is below" }), t.text));
+    let people = if you.orders.quarters { "the people are at their stations".to_string() } else { mess::words(you).map_or("stood down; the watch below is below".into(), |m| format!("stood down; one watch is {m}, the other has the deck")) };
+    lines.push((format!("Quarters: {people}"), t.text));
     match (&you.flying, &you.hoisting) {
         (Some(f), _) => lines.push((format!("Signal flying: {}, to {}", signals::words(f.request.number), addressee_words(g, f.request.to)), t.warn)),
         (None, Some(h)) => lines.push((format!("Signal being hoisted: {}, {:.0} s to go", signals::words(h.request.number), h.left.max(0.0)), t.warn)),
@@ -912,7 +930,8 @@ fn draw_orders(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
     }
     let (lr, lt) = you.battery_state(-1);
     let (sr, st) = you.battery_state(1);
-    lines.push((format!("Larboard battery {lr}/{lt} ready; starboard {sr}/{st}. Powder {} rounds, shot {}.", you.powder, you.shot), t.text));
+    let (powder, shot) = you.ammunition();
+    lines.push((format!("Larboard battery {lr}/{lt} ready; starboard {sr}/{st}. Powder {powder} rounds, shot {shot}."), t.text));
     lines.push((String::new(), t.text));
     for (i, (slot, gs)) in you.layout.guns.iter().zip(&you.guns).enumerate() {
         let side = if slot.side > 0 { "stbd" } else { "lbd " };
@@ -1071,6 +1090,28 @@ pub fn wind_report(g: &Game) -> String {
     )
 }
 
+/// Her purser's return, for the SHIP panel (SHP-11, LIF-05): the scuttlebutt; what there is of each
+/// victual and for how many days, in as many columns as go into `width`; and the meal that is on or next.
+/// With each line, whether anything in it is running low.
+pub fn stores_report(ship: &Ship, width: i32) -> Vec<(String, bool)> {
+    let mouths = mess::mouths(ship);
+    let cells: Vec<(String, bool)> = stores::VICTUALS
+        .iter()
+        .map(|&g| {
+            let (w, days) = (g.ware(), ship.stores.days(g, mouths));
+            (format!("{:<9} {:>7} {:<2} {:>3}", w.name, figure(ship.stores.left(g)), if w.unit == "pints" { "pt" } else { w.unit }, days.floor()), days < 7.0)
+        })
+        .collect();
+    let columns = ((width + 1) / 28).max(1) as usize;
+    let butt = ship.stores.scuttlebutt.as_ref().map(|b| format!(" (scuttlebutt {} l)", figure(b.left)));
+    let mut out = vec![(format!("  In the hold, and for how many days{}:", butt.unwrap_or_default()), false)];
+    for row in cells.chunks(columns) {
+        out.push((format!("  {}", row.iter().map(|c| c.0.as_str()).collect::<Vec<_>>().join("    ")), row.iter().any(|c| c.1)));
+    }
+    out.extend(ui::wrap(&mess::report(ship), (width - 2).max(8) as usize).into_iter().map(|l| (format!("  {l}"), false)));
+    out
+}
+
 fn draw_ship_info(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
     let mut lines: Vec<(String, Rgb)> = Vec::new();
     // The wind and the sea first, so that a long list of ships does not push them off the panel.
@@ -1097,6 +1138,9 @@ fn draw_ship_info(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
         let amiss = s.rigging.amiss();
         if !amiss.is_empty() {
             lines.push((format!("  aloft: {}", amiss.join(", ")), t.warn));
+        }
+        if i == 0 {
+            lines.extend(stores_report(s, r.w).into_iter().map(|(l, low)| (l, if low { t.warn } else { Rgb(214, 192, 150) })));
         }
         if let Some(Some(cap)) = g.captains.get(i) {
             lines.push((format!("  Captain {}: {}", s.captain().name(), cap.describe()), t.dim));

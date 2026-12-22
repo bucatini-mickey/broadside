@@ -63,6 +63,8 @@ pub struct ShipClass {
     pub draught_m: f32,
     pub tonnage_bm: f32,
     pub max_crew: u32,
+    /// Days at sea her hold is victualled for (`stores`).
+    pub victual_days: f32,
     pub guns: Vec<Battery>,
     pub sail_plan: String,
     pub notes: String,
@@ -179,6 +181,7 @@ pub fn parse(key: &str, text: &str) -> Result<ShipClass, String> {
         draught_m: 3.0,
         tonnage_bm: 0.0,
         max_crew: 0,
+        victual_days: 60.0,
         guns: Vec::new(),
         sail_plan: String::new(),
         notes: String::new(),
@@ -208,6 +211,7 @@ pub fn parse(key: &str, text: &str) -> Result<ShipClass, String> {
                 "draught_m" => c.draught_m = scalar(v).parse().unwrap_or(3.0),
                 "tonnage_bm" => c.tonnage_bm = scalar(v).parse().unwrap_or(0.0),
                 "max_crew" => c.max_crew = scalar(v).parse().map_err(|_| format!("{key}: max_crew"))?,
+                "victual_days" => c.victual_days = scalar(v).parse().map_err(|_| format!("{key}: victual_days"))?,
                 "sail_plan" => c.sail_plan = scalar(v),
                 "guns" => section = "guns",
                 "notes" => {

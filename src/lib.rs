@@ -4,6 +4,8 @@
 //!
 //! - `data`: ship classes from `data/ships/*.yaml`
 //! - `hull`: a ship's grid, decks, fittings and stations, built from her class
+//! - `stores`: what is in the hold: every cask, bag and barrel with its contents, stowed and drawn down
+//! - `mess`: meals at fixed hours, eaten by watches at the mess tables out of the casks; the scuttlebutt
 //! - `crew`: her company: names, backgrounds, skills, roles; men aboard as creatures
 //! - `drill`: the gun drill, step by step
 //! - `board`: boarders away: the quarter bill's party crosses between fouled ships
@@ -36,9 +38,11 @@ pub mod game;
 pub mod glass;
 pub mod hull;
 pub mod melee;
+pub mod mess;
 pub mod rigging;
 pub mod screen;
 pub mod signals;
 pub mod ship;
 pub mod squall;
+pub mod stores;
 pub mod weather;

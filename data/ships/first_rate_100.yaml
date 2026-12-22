@@ -16,6 +16,7 @@ beam_m: 15.8
 draught_m: 6.4
 tonnage_bm: 2142
 max_crew: 821
+victual_days: 60
 
 guns:
   - type: "32-pounder long gun"

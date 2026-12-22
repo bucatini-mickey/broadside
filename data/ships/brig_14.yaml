@@ -16,6 +16,7 @@ beam_m: 7.6
 draught_m: 3.4
 tonnage_bm: 237
 max_crew: 75
+victual_days: 60
 
 guns:
   - type: "18-pounder carronade"

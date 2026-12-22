@@ -11,6 +11,7 @@ use crate::fog::{self, Bank, Fog};
 use crate::foul::{self, Foul};
 use crate::glass;
 use crate::melee;
+use crate::mess;
 use crate::rigging::{self, Gave};
 use crate::screen::points;
 use crate::ship::{wrap, Fire, Mark, Ship};
@@ -330,6 +331,7 @@ impl Game {
         s.craft.scene.clock = Clock::new(SECS, 10.0);
         // Every ship keeps the same time.
         s.craft.scene.clock.start_secs = self.time;
+        mess::come_aboard(&mut s);
         let cap = if player { None } else { Some(Captain::from(&s.people[0])) };
         self.ships.push(s);
         self.captains.push(cap);

@@ -52,10 +52,22 @@ impl Room {
     }
 }
 
+/// A mess table, slung between decks at meals (`mess`): the cells it takes up, athwart her, and the
+/// places on the benches before and abaft it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MessTable {
+    pub top: Vec<Pos>,
+    pub seats: Vec<Pos>,
+    /// The officers' (in the wardroom, or the cabin where there is none), not the people's.
+    pub officers: bool,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Layout {
     pub deck_z: i32,
     pub keel_z: i32,
+    /// The level her people sleep and mess on.
+    pub berth_z: i32,
     /// A name for each level of her grid ("hold", "lower gundeck", ...).
     pub level_names: Vec<String>,
     pub guns: Vec<GunSlot>,
@@ -69,6 +81,10 @@ pub struct Layout {
     pub waist: Vec<Pos>,
     /// Where the watch below sleeps.
     pub berths: Vec<Pos>,
+    /// Where the mess tables are slung at meals, forward to aft.
+    pub tables: Vec<MessTable>,
+    /// Where the scuttlebutt stands on deck.
+    pub scuttlebutt: Pos,
     /// The captain's cabin, wardroom, cockpit, galley and sick berth (`rooms`).
     pub rooms: Vec<Room>,
     pub hatches: Vec<(i32, i32)>,
@@ -105,10 +121,10 @@ pub struct Kinds {
     pub capstan: KindId,
     pub bowsprit: KindId,
     pub lantern: KindId,
-    pub cask: KindId,
-    pub powder: KindId,
-    pub shot: KindId,
     pub hammock: KindId,
+    /// A mess table, and the candle that stands on it.
+    pub table: KindId,
+    pub dip: KindId,
     pub man: KindId,
 }
 
@@ -121,10 +137,9 @@ pub fn register(things: &mut Things) -> Kinds {
         capstan: things.add_kind(ThingKind::new("capstan", '0', Rgb(170, 128, 80), Layer::Furniture).blocking()),
         bowsprit: things.add_kind(ThingKind::new("bowsprit", '|', Rgb(200, 158, 100), Layer::Furniture).deck()),
         lantern: things.add_kind(ThingKind::new("lantern", '\'', Rgb(255, 210, 120), Layer::Item).light(Rgb(150, 110, 60), true).flame(Flame::Sheltered)),
-        cask: things.add_kind(ThingKind::new("cask of salt beef", '0', Rgb(150, 110, 70), Layer::Item).food(0.3, true).stocked()),
-        powder: things.add_kind(ThingKind::new("cask of powder", '0', Rgb(110, 110, 120), Layer::Item)),
-        shot: things.add_kind(ThingKind::new("shot garland", ':', Rgb(90, 90, 96), Layer::Item)),
         hammock: things.add_kind(ThingKind::new("hammock", '~', Rgb(170, 160, 130), Layer::Item).bed()),
+        table: things.add_kind(ThingKind::new("mess table", 'T', Rgb(214, 150, 84), Layer::Furniture)),
+        dip: things.add_kind(ThingKind::new("purser's dip", '\'', Rgb(255, 210, 120), Layer::Item).light(Rgb(190, 146, 84), true).flame(Flame::Sheltered)),
         man: things.add_kind(ThingKind::new("seaman", 'o', Rgb(220, 210, 190), Layer::Creature)),
     }
 }
@@ -167,6 +182,39 @@ fn rooms(class: &ShipClass, l: &Layout, hold: i32, at: &dyn Fn(f32) -> i32) -> V
         v.push(span("wardroom", top, 0.80, 0.90));
     }
     v
+}
+
+/// Where the mess tables go: athwart the berth deck on either side of the hatchway gangway, up to
+/// four cells long (a mess of eight, four a side), clear of the guns, with a bench before and abaft
+/// each; from the galley to the cabin where she has them. And one for her officers in the wardroom,
+/// or in the cabin of a ship that has none.
+fn mess_tables(l: &Layout, world: &World, things: &Things) -> Vec<MessTable> {
+    let free = |p: Pos| world.standable(p) && !things.blocks_move(p) && !l.hatches.contains(&(p.x, p.y)) && (l.bow_y..=l.stern_y).contains(&p.y);
+    // A table's top on row `y`, from beside column `x` outboard on one side, and the places at it.
+    let lay = |x: i32, y: i32, z: i32, side: i32, officers: bool| {
+        let top: Vec<Pos> = (1..=4).map(|k| Pos::new(x + side * k, y, z)).take_while(|&p| free(p)).collect();
+        let seats: Vec<Pos> = [-1, 1].iter().flat_map(|dy| top.iter().map(move |p| p.offset(0, *dy, 0))).filter(|&p| free(p)).collect();
+        (seats.len() >= 2).then_some(MessTable { top, seats, officers })
+    };
+    let mut v = Vec::new();
+    let own = |name: &str| l.room(name).filter(|r| r.z == l.berth_z);
+    let (from, to) = (own("galley").map_or(l.bow_y + 1, |r| r.y1 + 1), own("captain's cabin").map_or(l.stern_y, |r| r.y0));
+    for y in (from + 1..to - 1).step_by(3) {
+        v.extend([-1, 1].iter().filter_map(|&side| lay(l.cx, y, l.berth_z, side, false)));
+    }
+    if let Some(r) = l.room("wardroom").or_else(|| l.room("captain's cabin")) {
+        v.extend(lay(l.cx - 3, (r.y0 + r.y1) / 2, r.z, 1, true));
+    }
+    v
+}
+
+/// A clear place on deck near the mainmast that is nobody's station, for the scuttlebutt.
+fn by_the_mainmast(l: &Layout, world: &World, things: &Things) -> Pos {
+    let Some(&mast) = l.masts.get(1).or(l.masts.first()) else { return l.captain };
+    let posts: Vec<Pos> = l.topmen.iter().chain(&l.waist).chain(&l.marines).chain(&l.officers).copied().chain(l.guns.iter().flat_map(|g| g.crew.iter().copied())).collect();
+    let mut near: Vec<Pos> = (-4..=4).flat_map(|dy| (-4..=4).map(move |dx| mast.offset(dx, dy, 0))).filter(|&p| world.tile(p) == Tile::Floor && !things.has_any_at(p)).collect();
+    near.sort_by_key(|p| (posts.contains(p), (p.x - mast.x).pow(2) + (p.y - mast.y).pow(2), p.y, p.x));
+    near.first().copied().unwrap_or(mast.offset(0, 1, 0))
 }
 
 pub struct Built {
@@ -241,7 +289,14 @@ pub fn build(class: &ShipClass, x: f32, y: f32, heading: f32, seed: u64) -> Buil
 
     // Hatches with ladders, from the weather deck to the bottom of the hold.
     let at = |s: f32| bow_y + (s * (len - 1) as f32).round() as i32;
-    let hatches = vec![(cx, at(0.3)), (cx, at(0.52))];
+    let mast_at: Vec<f32> = match class.rig() {
+        Rig::Cutter => vec![0.38],
+        Rig::Brig => vec![0.28, 0.58],
+        Rig::Ship => vec![0.22, 0.48, 0.74],
+    };
+    // (Never one under a mast, where nobody could climb out of it: a brig's foremast stood on hers.)
+    let clear_of_masts = |y: i32| y + mast_at.iter().any(|&s| at(s) == y) as i32;
+    let hatches = vec![(cx, clear_of_masts(at(0.3))), (cx, clear_of_masts(at(0.52)))];
     for &(hx, hy) in &hatches {
         for z in keel + 1..=deck_z {
             let t = if z == deck_z { Tile::StairDown } else if z == keel + 1 { Tile::StairUp } else { Tile::StairUpDown };
@@ -254,11 +309,6 @@ pub fn build(class: &ShipClass, x: f32, y: f32, heading: f32, seed: u64) -> Buil
     layout.rooms = rooms(class, &layout, hold, &at);
 
     // Masts.
-    let mast_at: Vec<f32> = match class.rig() {
-        Rig::Cutter => vec![0.38],
-        Rig::Brig => vec![0.28, 0.58],
-        Rig::Ship => vec![0.22, 0.48, 0.74],
-    };
     for s in &mast_at {
         let p = Pos::new(cx, at(*s), deck_z);
         things.spawn(k.mast, p);
@@ -345,12 +395,18 @@ pub fn build(class: &ShipClass, x: f32, y: f32, heading: f32, seed: u64) -> Buil
             layout.marines.push(Pos::new(cx + side * (beam / 2 - 2).max(1), y, deck_z));
         }
     }
-    for y in at(0.36)..at(0.46) {
-        for x in cx - 2..=cx + 2 {
-            layout.waist.push(Pos::new(x, y, deck_z));
-        }
+    // Nobody's place is in her side, under a gun or in a mast: a boat is narrower than this plan of a
+    // ship, and a man sent to a place he cannot stand at never comes up from below.
+    let clear = |p: &Pos| world.standable(*p) && !things.blocks_move(*p);
+    let amidships = |from: f32, to: f32| -> Vec<Pos> { (at(from)..at(to)).flat_map(|y| (cx - 2..=cx + 2).map(move |x| Pos::new(x, y, deck_z))).filter(clear).collect() };
+    layout.waist = amidships(0.36, 0.46);
+    if layout.waist.len() < 6 {
+        layout.waist = amidships(0.3, 0.8);
     }
+    layout.topmen.retain(clear);
+    layout.officers.retain(clear);
     let berth_z = if gundecks.is_empty() { keel + hold } else { keel + hold + 1 };
+    layout.berth_z = berth_z;
     for y in at(0.12)..at(0.5) {
         for x in cx - (beam / 2 - 2).max(1)..=cx + (beam / 2 - 2).max(1) {
             let p = Pos::new(x, y, berth_z);
@@ -359,26 +415,13 @@ pub fn build(class: &ShipClass, x: f32, y: f32, heading: f32, seed: u64) -> Buil
             }
         }
     }
-    // Hammocks slung where the watch below sleeps.
-    for p in layout.berths.iter().step_by(3) {
+    layout.tables = mess_tables(&layout, &world, &things);
+    // Hammocks slung where the watch below sleeps, clear of the tables.
+    for p in layout.berths.iter().filter(|p| !layout.tables.iter().any(|t| t.top.contains(p))).step_by(2) {
         things.spawn(k.hammock, *p);
     }
-    // Stores in the hold, powder in the magazine forward, lanterns below.
-    let hz = keel + 1;
-    for y in at(0.55)..at(0.8) {
-        for x in [cx - 2, cx - 1, cx + 1, cx + 2] {
-            if world.standable(Pos::new(x, y, hz)) && (y + x) % 2 == 0 {
-                things.spawn(k.cask, Pos::new(x, y, hz));
-            }
-        }
-    }
-    for y in at(0.12)..at(0.2) {
-        for x in [cx - 1, cx + 1] {
-            if world.standable(Pos::new(x, y, hz)) {
-                things.spawn(k.powder, Pos::new(x, y, hz));
-            }
-        }
-    }
+    layout.scuttlebutt = by_the_mainmast(&layout, &world, &things);
+    // Lanterns below. (What is stowed in the hold is `stores`.)
     for z in keel + 1..deck_z {
         for s in [0.25, 0.45, 0.65, 0.82] {
             let p = Pos::new(cx + 1, at(s), z);

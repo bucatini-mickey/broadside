@@ -7,6 +7,7 @@
 //! large ships (the rest are counted, not simulated, until needed).
 
 use crate::melee::{Arms, Fray, Weapon};
+use crate::mess::{Ate, Errand};
 use tachyon::lang::Culture;
 use tachyon::life::species;
 use tachyon::prelude::*;
@@ -169,6 +170,16 @@ pub struct Person {
     pub lost: Losses,
     /// How afraid he is now, 0..1: raised by gunfire near him, scaled by his bravery, fading with time (`frighten`).
     pub fear: f32,
+    /// The last meal he had (`mess`).
+    pub ate: Option<Ate>,
+    /// He is off to the scuttlebutt for a drink of water (`mess`).
+    pub errand: Option<Errand>,
+}
+
+/// Whether it is the starboard watch that has the deck at this hour, or the larboard: four hours and
+/// four hours about, from midnight. (The dog watches, which will turn the days about, go here: LIF-02.)
+pub fn starboard_has_the_deck(hour: f64) -> bool {
+    (hour / 4.0) as i32 % 2 == 0
 }
 
 /// The other six traits of legacy `11` (0..1, 0.5 is the common run of men).
@@ -535,6 +546,8 @@ fn person(culture: &Culture, bg: &Background, rng: &mut Rng) -> Person {
         ties: Ties::default(),
         lost: Losses::default(),
         fear: 0.0,
+        ate: None,
+        errand: None,
     };
     me.nickname = nickname(&me);
     me
@@ -691,7 +704,10 @@ pub fn embark(scene: &mut Scene, kinds: &[(Role, KindId)], p: &mut Person, at: P
         Some(s) => s,
         None => scene.life.add_species(species::human()),
     };
-    scene.life.add(id, sp, control, faction);
+    let c = scene.life.add(id, sp, control, faction);
+    // The ship sees to his meals and his water (`mess`): he does not go looking about her for them by
+    // himself (he would find none, and search the whole of her each time).
+    (c.mind.no_food_until, c.mind.no_water_until) = (u64::MAX, u64::MAX);
     p.thing = Some(id);
     id
 }

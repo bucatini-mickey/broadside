@@ -23,6 +23,9 @@ THE SCREEN
           last seen before she was lost to sight.
   Glyphs: @ you; & officers; g gun captains; t topmen; x marines;
           b bosun's and carpenter's mates; , boys; o the rest.
+          In the hold: 0 a cask or barrel (blue water, red meat, green pease),
+          % a bag of biscuit or a crate of cheese; dark is empty. On deck U is the
+          scuttlebutt (drinking water). T is a mess table, slung at meals.
 
 YOU GIVE ORDERS; YOUR PEOPLE CARRY THEM OUT
   a d / A D   alter course 5 / 30 degrees      x   steady as she goes
@@ -47,7 +50,14 @@ TIME
 
 PANELS
   2 CREW      up/down picks a man; his sheet is below; Enter finds him aboard
+  5 SHIP      the wind and sea, your ship, what is in her hold and for how many days
   4 SIGNALS   up/down picks a signal, left/right to whom, Enter makes it
+
+THE DAY ABOARD
+  The people eat at eight, noon and five, by watches, at tables slung on the deck
+  they sleep on; what they eat comes out of the casks in the hold. Between meals
+  they drink at the scuttlebutt by the mainmast. At quarters no meal is served: it
+  waits until you stand down (b), and is lost if you keep them there too long.
 
 THE DEMOS: what to look at
   1 Combat - frigate duel
@@ -71,8 +81,9 @@ THE DEMOS: what to look at
   4 The ship and her people
       A frigate on passage at 11:57. CREW (2) lists every man with fifteen skills;
       his sheet shows watch, gun, mess, friend, grudge, temper, fear, pulse.
-      At noon the watch changes (the watch below comes up from the hammocks:
-      PgDn to see them). Press b and everyone runs to the quarter bill.
+      At noon the watch changes (the watch below comes up from the hammocks, and
+      the other goes to its dinner: PgDn to see them). Press b and everyone runs
+      to the quarter bill.
   5 Commanding a squadron
       Your sloop and two brigs against two brigs. SIGNALS (4) is open: make No. 2
       (form line), then No. 1 (engage). A hand hoists the flags, the consorts'
@@ -100,9 +111,18 @@ THE DEMOS: what to look at
       aboard. When it has gone by, look at the brig (Tab in the glass): she has lost
       her main topmast. Esc, make sail again (w three times), steer for her (a, d),
       and you are up with her in a few minutes; then b, n and f to fight her.
+  9 Dinner at noon
+      A brig on passage, a minute and a half before noon. It opens on the orlop,
+      where her people live. At noon the tables (T) are slung and one watch sits down
+      to beef and biscuit, by messes, the officers aft in the cabin; PgUp shows the
+      other watch on deck. At half past twelve they change over. SHIP (5) is open:
+      what is in the hold and for how many days. PgDn twice shows the casks; l and
+      the arrows look into one. Press b in the middle of dinner: the tables are
+      struck down and it waits until you stand down (b). CREW (2) has each man's
+      hunger and thirst, and when he last ate. (. for faster time.)
 
 NOT IN THIS BUILD
   Reefing, a jury rig for a lost topmast, shot in the rigging, the parallax view,
-  meals and grog, morale, the surgeon, tacking as an evolution, a campaign. And the
+  grog, morale, the surgeon, tacking as an evolution, a campaign. And the
   pumps: on a long sail (over 20 minutes on the ship's clock) a cutter, a sloop or
   a frigate slowly fills with water and goes down. See STATUS.md.

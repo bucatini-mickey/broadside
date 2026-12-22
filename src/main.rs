@@ -6,18 +6,20 @@
 //!
 //! Scenarios: action, frigates, odds, squadron, line, fog, squall, free (a brig; --class <key> for another).
 //! `--signal <n>` makes signal number n to the squadron as the bench begins (`--panel signals` shows it).
-//! `--demo <combat|boarding|line|crew|squadron|glass|fog|squall>` starts a demo (`broadside::demo`); with
+//! `--demo <combat|boarding|line|crew|squadron|glass|fog|squall|dinner>` starts a demo (`broadside::demo`); with
 //! `--bench` or `--snapshot` it runs that demo headless. `--steady-wind` holds the wind as the
 //! scenario set it (the old constant wind), to compare a run with and without the weather;
 //! `--strip <secs>` prints the status strip's conning and weather rows every so many game seconds
 //! of a bench. `--fog` lays a fog bank a few cables to windward of you in any scenario, `--squall` a
 //! squall that blows a gale a mile and a half to windward, and `--sail <0..1>` orders your sail.
+//! `--hour <0..24>` begins a scenario at that hour instead of ten in the forenoon (`--hour 11.95`: just
+//! before the people's dinner); a bench in which a meal was served ends with what is left in the holds.
 
 
 use broadside::game::{Game as World_, Scenario, SECS};
 use broadside::glass::{self, Glass};
 use broadside::signals::{self, Addressee, Request};
-use broadside::{ai, data, demo, fall, screen, weather};
+use broadside::{ai, data, demo, fall, mess, screen, stores, weather};
 use broadside::demo::{Demo, DEMOS};
 use broadside::screen::{Mode, Panel, Ui};
 use broadside::ship::Fire;
@@ -58,7 +60,7 @@ struct App {
 
 fn main_menu() -> Menu {
     Menu::new(vec![
-        ("Demos: start here".into(), "Combat, boarding, a 74's lower gundeck, the ship and her people, a squadron by signal, the glass, fog, a squall: each set up so something happens at once, and the log says what to look at.".into()),
+        ("Demos: start here".into(), "Combat, boarding, a 74's lower gundeck, the ship and her people, a squadron by signal, the glass, fog, a squall, dinner at noon: each set up so something happens at once, and the log says what to look at.".into()),
         ("Single action: brig against brig".into(), "Two 14-gun brigs off an island, a fresh breeze from the southward that will not stay there. Beat to quarters, close her, and fight her guns with yours.".into()),
         ("Frigate duel".into(), "Two 38-gun frigates, 284 men apiece: the classic single-ship action of the age.".into()),
         ("Against the odds".into(), "Your 18-gun sloop against a brig and a cutter that mean to take you between them.".into()),
@@ -462,6 +464,7 @@ fn main() -> io::Result<()> {
     let arg = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
     let flag = |name: &str| args.iter().any(|a| a == name);
     let seed: u64 = arg("--seed").and_then(|s| s.parse().ok()).unwrap_or(1805);
+    let hour: f64 = arg("--hour").and_then(|s| s.parse().ok()).filter(|h| (0.0..24.0).contains(h)).unwrap_or(10.0);
     let the_demo = match arg("--demo") {
         Some(k) => match Demo::from_key(&k) {
             Some(d) => Some(d),
@@ -478,7 +481,7 @@ fn main() -> io::Result<()> {
         let t = Instant::now();
         let mut g = match &the_demo {
             Some(d) => demo::setup(*d, seed).0,
-            None => World_::new(s, seed),
+            None => World_::new_at(s, seed, hour),
         };
         if flag("--auto") {
             g.captains[0] = Some(ai::Captain::from(&g.ships[0].people[0]));
@@ -546,6 +549,11 @@ fn main() -> io::Result<()> {
             let fought: u32 = s.people.iter().map(|p| p.fray.blows).sum();
             println!("  muster: the {} {fit} fit, {hurt} hurt, {dead} dead; {fought} blows struck in hand-to-hand by her men", s.name);
         }
+        // The meals her people have had, and what is left in the hold (LIF-05, SHP-11).
+        for s in g.ships.iter().filter(|s| s.mess.served + s.mess.missed > 0) {
+            let days: Vec<String> = stores::VICTUALS.iter().map(|&v| format!("{} {:.1}", v.name(), s.stores.days(v, mess::mouths(s)))).collect();
+            println!("  mess: the {} {} meals served, {} missed; days left: {}", s.name, s.mess.served, s.mess.missed, days.join(", "));
+        }
         // The wind: how it began, how it is now, the shifts so far and the next (ENV-01, ENV-08).
         let w = &g.weather;
         println!("  wind: began {}, force {}; now {}", screen::points(w.from0), weather::force(w.speed0), screen::weather_line(&g).trim_start_matches("wind "));
@@ -577,7 +585,7 @@ fn main() -> io::Result<()> {
         let (mut g, mut ui) = match &the_demo {
             Some(d) => demo::setup(*d, seed),
             None => {
-                let g = World_::new(s, seed);
+                let g = World_::new_at(s, seed, hour);
                 let ui = Ui::new(&g);
                 (g, ui)
             }

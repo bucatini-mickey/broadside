@@ -14,6 +14,7 @@ use crate::glass::{self, Glass};
 use crate::screen::{Mode, Panel, Ui};
 use crate::ship::Fire;
 use crate::signals::{Addressee, Request};
+use crate::weather::{self, Weather};
 use tachyon::prelude::Rgb;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,9 +35,11 @@ pub enum Demo {
     Fog,
     /// Your sloop chases a brig under all plain sail, and a squall comes down on the two of you.
     Squall,
+    /// A brig on passage at noon: her people go to dinner, out of the casks in her hold.
+    Dinner,
 }
 
-pub const DEMOS: [Demo; 8] = [Demo::Combat, Demo::Boarding, Demo::Line, Demo::Crew, Demo::Squadron, Demo::Glass, Demo::Fog, Demo::Squall];
+pub const DEMOS: [Demo; 9] = [Demo::Combat, Demo::Boarding, Demo::Line, Demo::Crew, Demo::Squadron, Demo::Glass, Demo::Fog, Demo::Squall, Demo::Dinner];
 
 impl Demo {
     /// The word for it on the command line (`--demo combat`).
@@ -50,6 +53,7 @@ impl Demo {
             Demo::Glass => "glass",
             Demo::Fog => "fog",
             Demo::Squall => "squall",
+            Demo::Dinner => "dinner",
         }
     }
 
@@ -67,6 +71,7 @@ impl Demo {
             Demo::Glass => "The glass",
             Demo::Fog => "Fog",
             Demo::Squall => "A squall",
+            Demo::Dinner => "Dinner at noon",
         }
     }
 
@@ -75,11 +80,12 @@ impl Demo {
             Demo::Combat => "Two 38-gun frigates. You are at quarters, the mark named and the guns firing as they bear; your first lieutenant has the deck (L to take it).",
             Demo::Boarding => "Two brigs, fouled rail to rail. Your boarders are away: cutlass, pike and pistol, the enemy's bill turning out, until one deck is lost.",
             Demo::Line => "A 74 against a 74, at quarters. Look below (PgDn) at the lower gundeck, its crews working the drill out of sight of the sea.",
-            Demo::Crew => "A frigate on passage at 11:57, the larboard watch below in their hammocks. At noon the watch changes; beat to quarters (b) and watch the bill.",
+            Demo::Crew => "A frigate on passage at 11:57, the larboard watch below in their hammocks. At noon the watch changes, and the one that comes off goes to its dinner; beat to quarters (b) and watch the bill.",
             Demo::Squadron => "Your sloop and two brigs against two brigs. The SIGNALS panel is open: make No. 2 (form line), then No. 1 (engage).",
             Demo::Glass => "Your sloop sights a brig and a cutter. The glass is up and held on the brig: Tab for the next ship, arrows to sweep, Esc to put it down.",
             Demo::Fog => "A fog bank rolls down on your sloop. It has just taken the brig in company, who cannot read your signal; a frigate is coming down on you, and loses you in it.",
             Demo::Squall => "Your sloop chases a brig, both under all plain sail, and a squall is coming down the wind on you. Take in sail in time, or hold on as she does and see what carries away.",
+            Demo::Dinner => "A brig on passage, a minute and a half before noon. Hands go to dinner by watches: the tables are slung between decks, and every man's beef and biscuit comes out of a cask in the hold.",
         }
     }
 
@@ -107,7 +113,7 @@ impl Demo {
             Demo::Crew => &[
                 "DEMO. A frigate on passage. The CREW panel (2) lists every man: role, state, fifteen skills (0-9).",
                 "Look at: up/down picks a man; his sheet shows his watch, gun, mess, friend, grudges, temper, fear and pulse. Enter finds him aboard.",
-                "At noon (12:00) the watch changes: the watch below turns out of the hammocks and the other goes below.",
+                "At noon (12:00) the watch changes: the watch below turns out of the hammocks and the other goes below to its dinner (PgDn: the gundeck).",
                 "Try: b beats to quarters and every man runs to his station; PgUp/PgDn levels; l to look at anything; m to walk the decks as the captain.",
             ],
             Demo::Squadron => &[
@@ -132,6 +138,12 @@ impl Demo {
                 "Look at: t takes the glass to it: the white water at its foot tells how hard it blows in there. The strip says when it will be here. Esc puts the glass down.",
                 "Try: take in sail before it strikes (s three times, to topsails) and she stands up to it. Or hold on, as the brig does, and see what carries away.",
                 "Look at: when it has gone by, the brig ahead (Tab in the glass): her captain held on. Make sail again (w three times), steer for her (a, d), and you will come up with her.",
+            ],
+            Demo::Dinner => &[
+                "DEMO. A brig on passage. You are looking at her orlop, the deck under the open one, where her people sleep and mess. At noon hands are piped to dinner.",
+                "Look at: the tables are slung and the watch below sits down to them by messes, the officers aft in the cabin. PgUp: the other watch has the deck. At half past twelve they change over.",
+                "Look at: SHIP (5) has what is in the hold and for how many days. PgDn twice shows the casks: l and the arrows look into one, and say what is left in it. CREW (2) has every man's hunger and thirst, and when he last ate.",
+                "Try: b in the middle of dinner. The tables are struck down, every man runs to his station, and dinner waits until you stand down (b again). Press . to speed time up.",
             ],
         }
     }
@@ -167,6 +179,10 @@ pub fn setup(d: Demo, seed: u64) -> (Game, Ui) {
         Demo::Glass => Game::new(Scenario::Odds, seed),
         Demo::Fog => Game::new(Scenario::Fog, seed),
         Demo::Squall => Game::new(Scenario::Squall, seed),
+        Demo::Dinner => {
+            let i = crate::data::load_all().iter().position(|c| c.key == "brig_14").unwrap_or(0);
+            Game::new_at(Scenario::FreeSailing(i), seed, 11.0 + 58.5 / 60.0)
+        }
     };
     let mut ui = Ui::new(&g);
     match d {
@@ -243,6 +259,18 @@ pub fn setup(d: Demo, seed: u64) -> (Game, Ui) {
             ui.glass.to_windward(&g);
             // The chart has the brig, and the squall a couple of minutes before it strikes.
             ui.mpc = 140.0;
+        }
+        Demo::Dinner => {
+            // A quiet noon: a gentle breeze on the beam, and nothing but sea ahead of her.
+            g.weather = Weather::new(seed, weather::vector(g.weather.from, 5.0), g.time);
+            g.wind = g.weather.wind;
+            g.sea.settle(g.wind);
+            let course = weather::from_of(g.wind) - std::f32::consts::FRAC_PI_2;
+            let you = &mut g.ships[0];
+            you.craft.heading = course.rem_euclid(std::f32::consts::TAU);
+            you.orders.course = Some(you.craft.heading);
+            ui.level = you.layout.berth_z;
+            ui.panel = Panel::Ship;
         }
         Demo::Glass => {
             ui.mode = Mode::Glass;
