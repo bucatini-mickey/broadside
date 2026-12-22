@@ -416,7 +416,7 @@ fn a_sea_that_comes_aboard_soaks_a_man_at_once_and_only_when_he_has_dried_again(
 }
 
 #[test]
-fn a_watch_below_slept_through_is_a_good_sleep_and_an_hour_of_it_is_a_nap() {
+fn a_watch_below_slept_through_is_a_good_sleep_and_half_an_hour_of_it_is_none() {
     // From eight in the evening the watch below has the four hours to midnight.
     let mut a = Alone::new("brig_14", 20.0);
     a.strangers();
@@ -488,6 +488,11 @@ fn her_shot_striking_home_does_those_good_who_sent_it_and_can_see() {
     // A ball of hers in fourteen guns is a seventh of a broadside, and no ball counts twice.
     let most = 1.0 - (1.0 - 0.19f32 / 7.0).powi(fired as i32) + 1.0 - (1.0 - 0.022f32 / 7.0).powi(fired as i32);
     assert!(pride(&see) > 0.05 && pride(&see) < most, "{:.3}, and at the most {most:.3}", pride(&see));
+    // Nor is any ball that struck her passed over: there was one at the least in every tick she was struck in
+    // (but for a ball that went into her in one and out of her in the next, and what has faded since).
+    let hope = see.iter().map(|p| feels(p, Feeling::Hope)).sum::<f32>() / see.len() as f32;
+    let least = 0.8 * (1.0 - (1.0 - 0.115f32 / 7.0).powi(strikes as i32));
+    assert!(hope > least, "{hope:.3}, and at the least {least:.3}");
     // Whoever is under the gundecks hears her guns, and sees nothing of what they do.
     assert!(not.iter().all(|p| !puts_it_down_to(p, Event::ShotHome)));
     // Nor is it anything to the ship lying by, or to her who is struck.

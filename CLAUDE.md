@@ -18,6 +18,7 @@ cargo run --release -- --demo squall --ticks 0 --snapshot snaps/sq.html         
 cargo run --release -- --scenario free --class brig_14 --hour 11.95 --bench 8000 --log   (a brig's dinner; --hour begins any scenario at that hour, and a bench in which a meal was served ends with what is left in the holds)
 cargo run --release -- --demo combat --ticks 600 --panel crew --man 277 --snapshot snaps/crew.html   (a man's sheet in a fight, by his place on the roll)
 cargo run --release -- --demo dinner --ticks 1900 --short --panel crew --snapshot snaps/short.html   (a dinner on two-thirds allowance; --splice splices the mainbrace as it begins)
+cargo run --release -- --demo boarding --seed 1807 --ticks 960 --panel crew --man 21 --snapshot snaps/friend.html   (a man whose friend was killed on the enemy's deck, a minute after word of it came home)
 cargo test --release
 cargo run --release -- --demo combat              (demos: combat, boarding, line, crew, squadron, glass, fog, squall, dinner, parallax; also menu "Demos")
 cargo run --release -- --demo crew --parallax --ticks 20 --snapshot snaps/par.html   (--parallax turns the ship pane's depth view on, headless or not; P in the game)
