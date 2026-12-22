@@ -37,9 +37,11 @@ pub enum Demo {
     Squall,
     /// A brig on passage at noon: her people go to dinner, out of the casks in her hold.
     Dinner,
+    /// A frigate on passage seen with depth: the parallax view, her masts and sails over the deck.
+    Parallax,
 }
 
-pub const DEMOS: [Demo; 9] = [Demo::Combat, Demo::Boarding, Demo::Line, Demo::Crew, Demo::Squadron, Demo::Glass, Demo::Fog, Demo::Squall, Demo::Dinner];
+pub const DEMOS: [Demo; 10] = [Demo::Combat, Demo::Boarding, Demo::Line, Demo::Crew, Demo::Squadron, Demo::Glass, Demo::Fog, Demo::Squall, Demo::Dinner, Demo::Parallax];
 
 impl Demo {
     /// The word for it on the command line (`--demo combat`).
@@ -54,6 +56,7 @@ impl Demo {
             Demo::Fog => "fog",
             Demo::Squall => "squall",
             Demo::Dinner => "dinner",
+            Demo::Parallax => "parallax",
         }
     }
 
@@ -72,6 +75,7 @@ impl Demo {
             Demo::Fog => "Fog",
             Demo::Squall => "A squall",
             Demo::Dinner => "Dinner at noon",
+            Demo::Parallax => "Masts and sails: depth",
         }
     }
 
@@ -86,6 +90,7 @@ impl Demo {
             Demo::Fog => "A fog bank rolls down on your sloop. It has just taken the brig in company, who cannot read your signal; a frigate is coming down on you, and loses you in it.",
             Demo::Squall => "Your sloop chases a brig, both under all plain sail, and a squall is coming down the wind on you. Take in sail in time, or hold on as she does and see what carries away.",
             Demo::Dinner => "A brig on passage, a minute and a half before noon. Hands go to dinner by watches: the tables are slung between decks, and every man's beef and biscuit comes out of a cask in the hold.",
+            Demo::Parallax => "A frigate on passage, seen with depth: her masts run up from the deck, the yards and sails stand over it and swell with height, and slide past as you walk. P puts the flat plan back.",
         }
     }
 
@@ -146,6 +151,12 @@ impl Demo {
                 "Look at: SHIP (5) has what is in the hold and for how many days. PgDn twice shows the casks: l and the arrows look into one, and say what is left in it. CREW (2) has every man's hunger and thirst, when he last ate, and how content it has left him.",
                 "Try: b in the middle of dinner. The tables are struck down, every man runs to his station, and dinner waits until you stand down (b again). Press . to speed time up.",
             ],
+            Demo::Parallax => &[
+                "DEMO. The ship pane has depth (P puts the flat plan back): masts run up from the deck, the tops and yards stand over it, sails belly to leeward, and what is higher is drawn further out.",
+                "Look at: click anything, or l and the arrows: the LOG names what is drawn there, a sail, a yard or a man under them.",
+                "Try: s once, to fighting sail: her courses are furled on their yards (w sets them again). b beats to quarters.",
+                "Try: m walks her decks as the captain: the masts and sails slide past. PgDn goes below, where the deck overhead cuts them away.",
+            ],
         }
     }
 }
@@ -183,6 +194,10 @@ pub fn setup(d: Demo, seed: u64) -> (Game, Ui) {
         Demo::Dinner => {
             let i = crate::data::load_all().iter().position(|c| c.key == "brig_14").unwrap_or(0);
             Game::new_at(Scenario::FreeSailing(i), seed, 11.0 + 58.5 / 60.0)
+        }
+        Demo::Parallax => {
+            let i = crate::data::load_all().iter().position(|c| c.key == "frigate_38").unwrap_or(0);
+            Game::new(Scenario::FreeSailing(i), seed)
         }
     };
     let mut ui = Ui::new(&g);
@@ -278,6 +293,9 @@ pub fn setup(d: Demo, seed: u64) -> (Game, Ui) {
             ui.glass = Glass::new(true);
             ui.glass.hold = Some(1);
             ui.glass.follow(&g);
+        }
+        Demo::Parallax => {
+            ui.toggle_parallax();
         }
     }
     for line in d.look_at() {

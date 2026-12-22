@@ -11,12 +11,12 @@ legacy/                    the first Broadside (Python); kept until everything i
 ```
 
 ## Run
-Tachyon must be checked out beside this repo (`../Tachyon`).
+Tachyon must be checked out beside this repo (`../Tachyon`); this branch needs its `queue/tachyon-parallax`.
 ```
 cargo run --release
 cargo run --release -- --scenario action --ticks 600 --quarters --snapshot snaps/bs.html
 cargo test --release
 ```
-Scenarios: `action`, `frigates`, `odds`, `squadron`, `line`, `fog`, `squall`, `free --class <key>`. Demos: `--demo combat`, `boarding`, `line`, `crew`, `squadron`, `glass`, `fog`, `squall`, `dinner`.
+Scenarios: `action`, `frigates`, `odds`, `squadron`, `line`, `fog`, `squall`, `free --class <key>`. Demos: `--demo combat`, `boarding`, `line`, `crew`, `squadron`, `glass`, `fog`, `squall`, `dinner`, `parallax`. `P` gives the ship pane depth (`--parallax` starts with it on).
 
 The legacy game: `cd legacy`, then `python -m venv .venv`, `pip install -r requirements.txt`, and `PYTHONPATH=src python -m broadside.main` (see `legacy/README.md`).

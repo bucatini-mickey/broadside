@@ -12,7 +12,7 @@ STARTING
 
 THE SCREEN
   Left:   the ship pane. Your ship from above, bow up; men, guns, hatches, sea.
-          PgUp/PgDn show the other levels (gundecks, orlop, hold).
+          PgUp/PgDn show the other levels (gundecks, orlop, hold). P gives it depth.
   Right:  the CHART (north up), then the status strip: time, heading, speed and the
           wind on her; the weather ("wind S by W, force 5, veering; a puff", "a fog
           bank NNW, about 450 m", "a squall SSW, about 1.5 miles, here in 4 min");
@@ -42,6 +42,9 @@ LOOKING
               Tab holds the next ship, f dead ahead, Esc puts it down
   W           take the glass to windward: is there weather coming?
   l           look at anything aboard (a cursor; PgUp/PgDn change level)
+  click       look at what you click on the ship pane (walking, it just says what)
+  P           depth (parallax): her masts and sails stand over the deck, and what is
+              higher is drawn further from the middle. P again for the flat plan.
   m           walk mode: be the captain on deck; < > climb ladders
   + -         zoom the chart
 
@@ -131,9 +134,16 @@ THE DEMOS: what to look at
       struck down and it waits until you stand down (b). CREW (2) has each man's
       hunger and thirst, when he last ate, and how content it left him.
       (. for faster time.)
+  10 Masts and sails: depth
+      A frigate on passage with the ship pane in depth. Her masts run up from the
+      deck, the tops and yards stand over it, and the sails belly to leeward, drawn
+      by their edges so that you can see the deck through them. Click anything to
+      be told what it is. Press s once: the courses are furled on their yards (w
+      sets them again). m walks her decks, and the masts slide past you; PgDn goes
+      below, where the deck overhead cuts them away. P puts the flat plan back.
 
 NOT IN THIS BUILD
-  Reefing, a jury rig for a lost topmast, shot in the rigging, the parallax view,
+  Reefing, a jury rig for a lost topmast, shot in the rigging,
   grog, a ship's morale, anger or grief at what befalls the men, the surgeon,
   tacking as an evolution, a campaign. And the pumps: on a long sail (over 20
   minutes on the ship's clock) a cutter, a sloop or a frigate slowly fills with

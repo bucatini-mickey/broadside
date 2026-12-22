@@ -21,6 +21,7 @@ use crate::game::Game;
 use crate::glass::{self, Glass};
 use crate::mess;
 use crate::mood;
+use crate::rig;
 use crate::rigging;
 use crate::ship::{wrap, Fire, Ship};
 use crate::signals::{self, Addressee, Request};
@@ -34,6 +35,10 @@ use tachyon::prelude::*;
 use tachyon::rng::hash3;
 use tachyon::sea::screen_axes;
 use tachyon::ui::{self, keybar, panel, tabs, Log, Table, Theme};
+use tachyon::view::Met;
+
+/// How strong the parallax view is (`P`): the render lab's "low", the depth picked for it.
+pub const PARALLAX: f32 = 0.05;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Panel {
@@ -105,12 +110,28 @@ pub struct Ui {
     pub sig_to: usize,
     /// What the gun captain last said of his shot (when, and the dry run), drawn on the chart for a while (GUN-19).
     pub preview: Option<(f64, Prediction)>,
+    /// What the ship pane's rigging covers, cell by cell, in the parallax view.
+    pub aloft: rig::Aloft,
+    /// The inside of the ship pane at the last draw: where a click looks.
+    pub pane: Rect,
 }
 
 /// The ships of your own side in company with you, by number (not your own).
 pub fn consorts(g: &Game) -> Vec<usize> {
     let you = g.you();
     (1..g.ships.len()).filter(|&i| g.ships[i].faction == you.faction && !g.ships[i].struck).collect()
+}
+
+/// What is drawn at a cell of her grid that has nothing of hers in it: the sea, or another ship
+/// lying there. `None` where the cell is hers.
+fn outboard(g: &Game, at: Pos) -> Option<String> {
+    let you = g.you();
+    if you.craft.in_footprint(at.x, at.y) || you.craft.scene.things.has_any_at(at) {
+        return None;
+    }
+    let p = you.craft.placement().to_world([at.x as f32 + 0.5, at.y as f32 + 0.5, at.z as f32 + 0.5]);
+    let other = g.ships[1..].iter().find(|s| g.in_sight(s.id) && s.craft.top_look(p).is_some());
+    Some(other.map_or_else(|| "the sea".into(), |s| format!("the {}", s.name)))
 }
 
 /// The words for whom a signal is made to.
@@ -185,6 +206,131 @@ impl Ui {
             sig: 0,
             sig_to: 0,
             preview: None,
+            aloft: rig::Aloft::default(),
+            pane: Rect::default(),
+        }
+    }
+
+    /// Turn the parallax view of the ship pane on or off; says which.
+    pub fn toggle_parallax(&mut self) -> &'static str {
+        let on = self.view.parallax <= 0.0;
+        self.view.parallax = if on { PARALLAX } else { 0.0 };
+        if on {
+            "Parallax on: her masts and sails stand over the deck, and what is higher swells. P for the flat plan."
+        } else {
+            "Parallax off: one level at a time."
+        }
+    }
+
+    /// The cell of the ship pane (column, row; a wide cell counting as one) that lies over `p` on
+    /// the level looked at: where the look cursor is lit.
+    fn cell_over(&self, p: Pos) -> Option<(i32, i32)> {
+        let (cols, rows) = self.view.cells_for(self.pane);
+        if self.view.parallax > 0.0 {
+            (0..rows).flat_map(|sy| (0..cols).map(move |sx| (sx, sy))).find(|&(sx, sy)| self.view.shown(sx, sy).is_some_and(|s| s.floor == p))
+        } else {
+            let (sx, sy) = (p.x - self.view.center.x + cols / 2, p.y - self.view.center.y + rows / 2);
+            (sx >= 0 && sy >= 0 && sx < cols && sy < rows && p.z == self.view.center.z).then_some((sx, sy))
+        }
+    }
+
+    /// What cell (sx, sy) of the ship pane shows in the parallax view, in the words of the look
+    /// cursor: what hangs aloft there, then the cell seen under it, on whatever level it stands.
+    pub fn seen(&self, g: &Game, sx: i32, sy: i32) -> Vec<(String, Rgb)> {
+        let Some(s) = self.view.shown(sx, sy) else { return Vec::new() };
+        let at = if matches!(s.met, Met::Nothing | Met::Unseen) { s.floor } else { s.at };
+        let mut out = Vec::new();
+        let dim = Rgb(150, 150, 160);
+        if let Some(part) = self.aloft.at(sx, sy) {
+            out.push((format!("{}, aloft", capitalise(&part.words(g))), Rgb(228, 220, 194)));
+            out.push(("under it:".to_string(), dim));
+        }
+        if let Some(what) = outboard(g, at) {
+            out.push((capitalise(&what), Rgb(206, 206, 212)));
+            return out;
+        }
+        if at.z != s.floor.z {
+            let way = if at.z < s.floor.z { "below" } else { "above" };
+            out.push((format!("{way}, on the {}:", g.you().layout.level_name(at.z)), dim));
+        }
+        out.extend(look_at(g, at));
+        out
+    }
+
+    /// The look cursor's words. In the parallax view they are of what the lit cell shows.
+    pub fn cursor_words(&self, g: &Game) -> Vec<(String, Rgb)> {
+        match self.cell_over(self.cursor) {
+            Some((sx, sy)) if self.view.parallax > 0.0 => self.seen(g, sx, sy),
+            _ => look_at(g, self.cursor),
+        }
+    }
+
+    /// Put the look cursor on the man (or thing) standing at `p`. In the parallax view he stands
+    /// a little further from the middle than the planks he stands on, so the cursor goes where he
+    /// is drawn.
+    pub fn look_to(&mut self, g: &Game, p: Pos) {
+        self.mode = Mode::Look;
+        self.cursor = p;
+        if self.view.parallax > 0.0 {
+            let l = &g.you().layout;
+            let (cx, cy) = (l.cx, (l.bow_y + l.stern_y) / 2);
+            let out = 1.0 + self.view.parallax * 0.6;
+            self.cursor = Pos::new(cx + ((p.x - cx) as f32 * out).round() as i32, cy + ((p.y - cy) as f32 * out).round() as i32, p.z);
+        }
+    }
+
+    /// A click at screen cell (x, y): on the ship pane it moves the look cursor to what was
+    /// clicked (walking, or off her into the sea, it only names it). False if it was not on the pane.
+    pub fn click(&mut self, g: &Game, x: i32, y: i32) -> bool {
+        if self.mode == Mode::Glass || !self.pane.contains(x, y) {
+            return false;
+        }
+        let (cols, rows) = self.view.cells_for(self.pane);
+        let (sx, sy) = ((x - self.pane.x) / if self.view.wide { 2 } else { 1 }, y - self.pane.y);
+        if sx >= cols || sy >= rows {
+            return false;
+        }
+        let floor = match self.view.shown(sx, sy) {
+            Some(s) => s.floor,
+            None => Pos::new(self.view.center.x - cols / 2 + sx, self.view.center.y - rows / 2 + sy, self.view.center.z),
+        };
+        let at = self.view.shown(sx, sy).filter(|s| !matches!(s.met, Met::Nothing | Met::Unseen)).map_or(floor, |s| s.at);
+        if self.mode == Mode::Walk || (self.aloft.at(sx, sy).is_none() && outboard(g, at).is_some()) {
+            self.message = format!("You see: {}.", self.glimpse(g, sx, sy, floor));
+        } else {
+            self.mode = Mode::Look;
+            self.cursor = floor;
+        }
+        true
+    }
+
+    /// A few words for what a walking captain sees at a clicked cell.
+    fn glimpse(&self, g: &Game, sx: i32, sy: i32, floor: Pos) -> String {
+        if let Some(part) = self.aloft.at(sx, sy) {
+            return part.words(g);
+        }
+        let shown = self.view.shown(sx, sy);
+        let at = shown.filter(|s| !matches!(s.met, Met::Nothing | Met::Unseen)).map_or(floor, |s| s.at);
+        let you = g.you();
+        let scene = &you.craft.scene;
+        if let Some(what) = outboard(g, at) {
+            return what;
+        }
+        if shown.map_or(!self.view.visible(floor) && !self.view.has_seen(&scene.world, floor), |s| s.met == Met::Unseen) {
+            return "nothing you can make out from here".into();
+        }
+        // A man is named only if he is in sight now; from memory there is only the furniture.
+        let now = shown.map_or(self.view.visible(floor), |s| s.met == Met::Thing || self.view.visible(s.at));
+        if let Some(man) = scene.things.at(at).find_map(|(id, _)| you.people.iter().find(|q| q.thing == Some(id))).filter(|_| now) {
+            return format!("{}, {}", man.name(), man.role.name());
+        }
+        if let Some((_, t)) = scene.things.at(at).filter(|(_, t)| now || scene.things.kind_of(t).layer == Layer::Furniture).max_by_key(|(_, t)| scene.things.kind_of(t).layer) {
+            return scene.things.kind_of(t).name.clone();
+        }
+        let w = &scene.world;
+        match w.index(at) {
+            Some(i) if you.craft.in_footprint(at.x, at.y) && w.tile[i] != Tile::Open => format!("{} of {}", w.tile[i].name(), w.mats.get(w.mat[i]).name),
+            _ => "the sea".into(),
         }
     }
 }
@@ -291,7 +437,9 @@ fn draw_ship_pane(f: &mut Frame, g: &Game, ui: &mut Ui, r: Rect) {
         Mode::Look => (Pos::new(you.layout.cx, (you.layout.bow_y + you.layout.stern_y) / 2, ui.cursor.z), format!("THE {} - looking: {}", you.name.to_uppercase(), you.layout.level_name(ui.cursor.z))),
         Mode::Command | Mode::Glass => (Pos::new(you.layout.cx, (you.layout.bow_y + you.layout.stern_y) / 2, ui.level), format!("THE {} - {}", you.name.to_uppercase(), you.layout.level_name(ui.level))),
     };
+    let title = if ui.view.parallax > 0.0 { format!("{title} - parallax") } else { title };
     let inner = panel(f, r, &title, &t);
+    ui.pane = inner;
     ui.view.center = center;
     ui.view.observer = if ui.mode == Mode::Walk { walk_pos } else { None };
     ui.view.sight_radius = 30;
@@ -299,6 +447,8 @@ fn draw_ship_pane(f: &mut Frame, g: &Game, ui: &mut Ui, r: Rect) {
     let others: Vec<&tachyon::craft::Craft> = g.ships[1..].iter().filter(|s| g.in_sight(s.id)).map(|s| &s.craft).collect();
     craft::draw(f, inner, &mut ui.view, &you.craft, &g.sea, &others);
     effects_on_ship(f, g, inner, &ui.view, &you.craft.placement());
+    // Masts and canvas over the deck (the parallax view only).
+    ui.aloft = rig::draw(f, g, &ui.view, inner);
     squall_on_ship(f, g, inner, &ui.view);
     fog_on_ship(f, g, inner, &ui.view, &you.craft.placement());
 }
@@ -373,7 +523,13 @@ fn effects_on_ship(f: &mut Frame, g: &Game, area: Rect, view: &MapView, place: &
     let (x0, y0) = (view.center.x - cols / 2, view.center.y - rows / 2);
     let mut put = |p: V3, ch: char, fg: Rgb, smoke: bool| {
         let l = place.to_local(p);
-        let (sx, sy) = (l[0].floor() as i32 - x0, l[1].floor() as i32 - y0);
+        // In the parallax view a thing in the air or on the water is drawn at its own height.
+        let (sx, sy) = if view.parallax > 0.0 {
+            let Some(c) = view.project(l[0] - 0.5, l[1] - 0.5, l[2] - view.center.z as f32) else { return };
+            c
+        } else {
+            (l[0].floor() as i32 - x0, l[1].floor() as i32 - y0)
+        };
         if sx < 0 || sy < 0 || sx >= cols || sy >= rows {
             return;
         }
@@ -745,7 +901,7 @@ fn draw_strip(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
 fn draw_log(f: &mut Frame, g: &Game, ui: &Ui, r: Rect) {
     let t = ui.theme;
     if ui.mode == Mode::Look {
-        let lines = look_at(g, ui.cursor);
+        let lines = ui.cursor_words(g);
         let top = (lines.len() as i32).min(r.h / 2);
         for (k, (s, c)) in lines.iter().take(top as usize).enumerate() {
             f.text_clip(r.x, r.y + k as i32, r.w, s, *c, t.bg);
@@ -1204,8 +1360,7 @@ fn draw_ship_info(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
 }
 
 pub const KEYS: [(&str, &str); 30] = [
-    ("a d", "alter course 5 deg"),
-    ("A D", "alter course 30 deg"),
+    ("a d / A D", "alter course 5 / 30 deg"),
     ("x", "steady as she goes"),
     ("c", "cut free of a fouled ship"),
     ("w s", "more / less sail"),
@@ -1219,7 +1374,8 @@ pub const KEYS: [(&str, &str); 30] = [
     ("m", "walk mode: be the captain"),
     ("arrows", "walk (or move the cursor)"),
     ("< >", "climb down / up a ladder"),
-    ("l", "look at anything aboard"),
+    ("l, click", "look at anything aboard"),
+    ("P", "parallax: depth, her masts and sails aloft"),
     ("t T W", "the glass / by eye / the glass to windward"),
     ("arrows", "sweep and tilt the glass"),
     ("Tab f", "hold the next ship / dead ahead"),
@@ -1262,9 +1418,9 @@ fn draw_footer(f: &mut Frame, g: &Game, ui: &Ui, r: Rect) {
     };
     if !msg.is_empty() {
         f.text_clip(r.x + 1, r.y, r.w - 2, &msg, t.warn, t.bg);
-        keybar(f, Rect::new(r.x + 1, r.y + 1, r.w - 2, 1), &[("1-6", "panels"), ("b", "quarters"), ("n", "mark"), ("f", "at will"), ("[ ]", "broadside"), ("m", "walk"), ("l", "look"), ("q", "menu")], &t);
+        keybar(f, Rect::new(r.x + 1, r.y + 1, r.w - 2, 1), &[("1-6", "panels"), ("b", "quarters"), ("n", "mark"), ("f", "at will"), ("[ ]", "broadside"), ("m", "walk"), ("l", "look"), ("P", "parallax"), ("q", "menu")], &t);
     } else {
-        keybar(f, Rect::new(r.x + 1, r.y, r.w - 2, 2), &[("a/d", "course"), ("w/s", "sail"), ("b", "quarters"), ("n", "mark"), ("f", "fire at will"), ("[ ]", "broadside"), ("1-6", "panels"), ("m", "walk"), ("l", "look"), ("PgUp/Dn", "level"), ("space", "pause"), ("q", "menu")], &t);
+        keybar(f, Rect::new(r.x + 1, r.y, r.w - 2, 2), &[("a/d", "course"), ("w/s", "sail"), ("b", "quarters"), ("n", "mark"), ("f", "fire at will"), ("[ ]", "broadside"), ("1-6", "panels"), ("m", "walk"), ("l", "look"), ("P", "parallax"), ("PgUp/Dn", "level"), ("space", "pause"), ("q", "menu")], &t);
     }
 }
 

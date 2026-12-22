@@ -1,8 +1,12 @@
 # Broadside: where the game stands (22 Dec 2026)
 
-This page covers the newest work: branch `queue/broadside-mood1` (bs-016, 22 Dec: what the people feel). It sits on `queue/broadside-life1` (bs-013, 22 Dec: meals, water and the hold), on `queue/broadside-weather3` (bs-012, 22 Dec: squalls), on `queue/broadside-weather2` (bs-011, 21 Dec: fog), on `queue/broadside-weather1` (bs-010, 20 Dec: the wind), on `queue/broadside-demos` (bs-008 of 19 Dec, plus the demos). The full row-by-row ledger is `docs/MECHANICS.md`, with 341 mechanics from the legacy design docs: **133 ported, 77 partial and 131 missing**.
+This page covers the newest work: branch `queue/broadside-parallax` (bs-009, 22 Dec: depth in the ship pane).
 
-In one line: **a single ship's action is playable and deep.** That covers the hull with real decks, every man a creature, the gun drill, laying, shot, wounds, boarding and hand-to-hand fighting. The first squadron command by signal works. The wind drifts, gusts and comes round, fog banks come down it and hide ships from everybody, and squalls come down it and carry away the sails and topmasts of a ship that holds on to too much canvas. The people eat three meals a day and drink, out of real casks in the hold, and now they feel what happens to them, each by his character, until it wears off. Parallax, a ship's morale, grog, the surgeon, the pumps, and anything beyond one engagement are still missing.
+**This branch needs Tachyon branch `queue/tachyon-parallax`.** Built against Tachyon `main`, or against your Tachyon folder as it stands (its uncommitted 6 December parallax is an earlier form), it does not compile: `tachyon::view::Met` and `MapView::shown` and `project` are not there. The branches before this one build against either.
+
+It sits on `queue/broadside-mood1` (bs-016, 22 Dec: what the people feel), on `queue/broadside-life1` (bs-013, 22 Dec: meals, water and the hold), on `queue/broadside-weather3` (bs-012, 22 Dec: squalls), on `queue/broadside-weather2` (bs-011, 21 Dec: fog), on `queue/broadside-weather1` (bs-010, 20 Dec: the wind), on `queue/broadside-demos` (bs-008 of 19 Dec, plus the demos). The full row-by-row ledger is `docs/MECHANICS.md`, with 341 mechanics from the legacy design docs: **133 ported, 77 partial and 131 missing**.
+
+In one line: **a single ship's action is playable and deep.** That covers the hull with real decks, every man a creature, the gun drill, laying, shot, wounds, boarding and hand-to-hand fighting. The first squadron command by signal works. The wind drifts, gusts and comes round, fog banks come down it and hide ships from everybody, and squalls come down it and carry away the sails and topmasts of a ship that holds on to too much canvas. The people eat three meals a day and drink, out of real casks in the hold, and now they feel what happens to them, each by his character, until it wears off. One key, `P`, gives the ship pane depth, with her masts and sails over the deck. A ship's morale, grog, the surgeon, the pumps, and anything beyond one engagement are still missing.
 
 Key: **have** = works in the game now; **part** = some of it, or a shallower form; **missing** = not yet.
 
@@ -60,7 +64,14 @@ Key: **have** = works in the game now; **part** = some of it, or a shallower for
 
 ## The parallax system
 
-- **missing in Broadside.** In Tachyon, `src/draw/view/parallax.rs` and `tests/parallax.rs` exist only as **uncommitted files in your Tachyon checkout (6 Dec)**. They are "terminal parallax": each cell is a ray from a camera above, so lower levels shrink toward the centre and higher ones swell, and the camera glides so levels slide apart as you move. It is your pick from the render lab. It is not on any branch, so it is not in this build, and Broadside's ship pane does not use it.
+It is the "terminal parallax" you picked in the render lab, at its low strength: each character cell is a ray from a camera above, so what is higher is drawn further from the middle, what is lower nearer, and the camera glides after you.
+
+- **have (bs-009):** `P` gives the ship pane depth and `P` again takes it away. It is off until you ask, and off it draws exactly as before. Her masts run up from their feet, the tops sit at the lower mastheads, the yards stand braced as she has them, and the sails she has set belly to leeward: topsails, jib and spanker at any canvas, the courses from plain sail up, furled on their yards below that. What the wind has taken (a split sail, a topmast over the side) is gone here too, and ships close alongside show their own.
+- **have:** the look cursor (`l`) and a click name what is drawn there: "The main topsail, aloft / under it: ...", or the man under the pointer even where he is drawn a cell off his plank. Walking, a click just says what you see. Clicking is new, with parallax or without.
+- **have:** the "Masts and sails" demo (`--demo parallax`), and `--parallax` to start any game or snapshot with it on.
+- **part:** it is a picture: no shot, line of sight or step of the game knows the rigging is there. Heights are squeezed (a frigate's trucks stand ten levels over her deck, not thirty metres) so that she fits the pane, and sails are drawn by their edges so that the deck shows through.
+- **part:** the decks below show only through an opening in the one above (a shot hole), so on a lower deck the view is close to the flat one: what is overhead is cut away. Looking down on her, it is the sea that sits lower.
+- **missing:** men aloft (the topmen are drawn on deck), reefs, flags at the mastheads, shadows.
 
 ## The telescope ("the glass")
 
@@ -119,6 +130,7 @@ Key: **have** = works in the game now; **part** = some of it, or a shallower for
 12. **Who takes in sail**: the officer of the watch warns you twice and leaves it to you. Should he shorten sail on his own when a squall is close aboard, unless you have told him to carry on?
 13. **A fight that runs past a meal:** the meal waits until you stand down, and is lost if the next one's hour comes. Leave it so, or have biscuit and water served out at the guns after an hour of waiting (nobody starves at quarters, but it is a poor meal)?
 14. **Which day it is:** a voyage starts on a Tuesday, so the first dinner is beef. Keep that, or draw the day from the seed so that games begin with different dinners?
+15. **Sails in the parallax view:** they are drawn by their edges, so the deck and the crew show through. Keep that, fill them in (more like canvas, but they hide the people under them), or leave the sails out and show only masts, tops and yards?
 
 ## For Tachyon (noted, not built)
 

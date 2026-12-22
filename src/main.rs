@@ -6,7 +6,7 @@
 //!
 //! Scenarios: action, frigates, odds, squadron, line, fog, squall, free (a brig; --class <key> for another).
 //! `--signal <n>` makes signal number n to the squadron as the bench begins (`--panel signals` shows it).
-//! `--demo <combat|boarding|line|crew|squadron|glass|fog|squall|dinner>` starts a demo (`broadside::demo`); with
+//! `--demo <combat|boarding|line|crew|squadron|glass|fog|squall|dinner|parallax>` starts a demo (`broadside::demo`); with
 //! `--bench` or `--snapshot` it runs that demo headless. `--steady-wind` holds the wind as the
 //! scenario set it (the old constant wind), to compare a run with and without the weather;
 //! `--strip <secs>` prints the status strip's conning and weather rows every so many game seconds
@@ -14,7 +14,8 @@
 //! squall that blows a gale a mile and a half to windward, and `--sail <0..1>` orders your sail.
 //! `--hour <0..24>` begins a scenario at that hour instead of ten in the forenoon (`--hour 11.95`: just
 //! before the people's dinner); a bench in which a meal was served ends with what is left in the holds.
-//! `--panel crew --man <n>` snapshots the sheet of the `n`th man of the roll.
+//! `--panel crew --man <n>` snapshots the sheet of the `n`th man of the roll. `--parallax` turns on
+//! the ship pane's parallax view (`P` in the game), headless or not.
 
 
 use broadside::game::{Game as World_, Scenario, SECS};
@@ -57,11 +58,13 @@ struct App {
     speed: f64,
     theme: Theme,
     seed: u64,
+    /// `--parallax`: every game begins with the parallax view on.
+    parallax: bool,
 }
 
 fn main_menu() -> Menu {
     Menu::new(vec![
-        ("Demos: start here".into(), "Combat, boarding, a 74's lower gundeck, the ship and her people, a squadron by signal, the glass, fog, a squall, dinner at noon: each set up so something happens at once, and the log says what to look at.".into()),
+        ("Demos: start here".into(), "Combat, boarding, a 74's lower gundeck, the ship and her people, a squadron by signal, the glass, fog, a squall, dinner at noon, her masts and sails in depth: each set up so something happens at once, and the log says what to look at.".into()),
         ("Single action: brig against brig".into(), "Two 14-gun brigs off an island, a fresh breeze from the southward that will not stay there. Beat to quarters, close her, and fight her guns with yours.".into()),
         ("Frigate duel".into(), "Two 38-gun frigates, 284 men apiece: the classic single-ship action of the age.".into()),
         ("Against the odds".into(), "Your 18-gun sloop against a brig and a cutter that mean to take you between them.".into()),
@@ -78,12 +81,16 @@ impl App {
         let classes = data::load_all();
         let ships = Menu::new(classes.iter().map(|c| (format!("{} ({})", c.name, c.rate), format!("{:.1} m, {} guns, {} men. {}", c.length_m, c.total_guns(), c.max_crew, c.notes))).collect());
         let demos = Menu::new(DEMOS.iter().map(|d| (d.title().to_string(), d.blurb().to_string())).collect());
-        App { state: State::Menu, menu: main_menu(), demos, ships, game: None, ui: None, paused: false, speed: 2.0, theme: Theme::default(), seed }
+        App { state: State::Menu, menu: main_menu(), demos, ships, game: None, ui: None, paused: false, speed: 2.0, theme: Theme::default(), seed, parallax: false }
     }
 
     fn start(&mut self, s: Scenario) {
         let g = World_::new(s, self.seed);
-        self.ui = Some(Ui::new(&g));
+        let mut ui = Ui::new(&g);
+        if self.parallax {
+            ui.toggle_parallax();
+        }
+        self.ui = Some(ui);
         self.game = Some(g);
         self.state = State::Playing;
         self.paused = false;
@@ -91,7 +98,10 @@ impl App {
     }
 
     fn start_demo(&mut self, d: Demo) {
-        let (g, ui) = demo::setup(d, self.seed);
+        let (g, mut ui) = demo::setup(d, self.seed);
+        if self.parallax && ui.view.parallax <= 0.0 {
+            ui.toggle_parallax();
+        }
         self.ui = Some(ui);
         self.game = Some(g);
         self.state = State::Playing;
@@ -199,8 +209,7 @@ impl App {
                 Pick::Chosen(i) => {
                     let you = g.you();
                     if let Some(p) = you.people.get(i).and_then(|p| you.pos_of(p)) {
-                        ui.mode = Mode::Look;
-                        ui.cursor = p;
+                        ui.look_to(g, p);
                     } else {
                         ui.message = "He is below, not aboard in the simulation.".into();
                     }
@@ -285,6 +294,7 @@ impl App {
             Key::Char('m') => {
                 ui.mode = Mode::Walk;
             }
+            Key::Char('P') => ui.message = ui.toggle_parallax().into(),
             Key::Char('t') | Key::Char('T') | Key::Char('W') => {
                 // Taking up the glass puts you down out of walk mode: the arrows are the glass's.
                 ui.mode = Mode::Glass;
@@ -329,6 +339,16 @@ impl tachyon::app::Game for App {
                 g.tick();
             }
         }
+    }
+
+    /// A left click on the ship pane looks at what was clicked.
+    fn on_mouse(&mut self, m: MouseEvent) -> Flow {
+        if let (State::Playing, Some(g), Some(ui), MouseKind::Down(MouseButton::Left)) = (&self.state, self.game.as_ref(), self.ui.as_mut(), m.kind) {
+            ui.message.clear();
+            ui.confirm_strike = false;
+            ui.click(g, m.x, m.y);
+        }
+        Flow::Continue
     }
 
     fn on_key(&mut self, k: KeyEvent) -> Flow {
@@ -638,6 +658,9 @@ fn main() -> io::Result<()> {
             // The glass put down (the glass and squall demos begin with it up).
             ui.mode = Mode::Command;
         }
+        if flag("--parallax") && ui.view.parallax <= 0.0 {
+            ui.toggle_parallax();
+        }
         let t = Instant::now();
         for _ in 0..ticks {
             g.tick();
@@ -678,6 +701,7 @@ fn main() -> io::Result<()> {
     }
 
     let mut app = App::new(seed);
+    app.parallax = flag("--parallax");
     if let Some(d) = the_demo {
         app.start_demo(d);
     }

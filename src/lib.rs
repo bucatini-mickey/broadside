@@ -23,6 +23,7 @@
 //! - `contacts`: what a ship knows of the others (seen, hull down, lost)
 //! - `glass`: a first-person look along a bearing, and the words for what is seen
 //! - `screen`: the command screen
+//! - `rig`: her masts, yards and sails, painted over the deck in the ship pane's parallax view (`P`)
 //! - `demo`: the demos, scenarios set up so something worth seeing happens at once
 
 pub mod ai;
@@ -41,6 +42,7 @@ pub mod hull;
 pub mod melee;
 pub mod mess;
 pub mod mood;
+pub mod rig;
 pub mod rigging;
 pub mod screen;
 pub mod signals;
