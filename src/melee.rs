@@ -14,10 +14,11 @@
 //!
 //! Will to fight (a stand-in: no morale model exists yet, see
 //! `docs/MECHANICS.md` PSY rows): one number per man, from his bravery and
-//! discipline, lowered by pain, blood lost and fatigue. Below [`BREAK`] he
-//! loses heart and runs from the enemy; he rallies once it is back above
-//! [`RALLY`] and some seconds have passed. Nothing else (comrades falling,
-//! the captain, grievance, drink) feeds it yet.
+//! discipline, lowered by pain, blood lost, fatigue and the fear that is in
+//! him (`mood`: of gunfire, at his own wounds, at a friend's or a messmate's
+//! fall). Below [`BREAK`] he loses heart and runs from the enemy; he rallies
+//! once it is back above [`RALLY`] and some seconds have passed. Nothing else
+//! (the captain, grievance, drink) feeds it yet.
 //!
 //! Who goes to meet the enemy: marines, topmen, waisters, bosun's and
 //! carpenter's mates and the officers, within sight; gun crews, the

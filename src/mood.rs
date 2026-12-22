@@ -13,15 +13,17 @@
 //! will to fight (PSY-02). A ship's morale is to be made of the balance of them all, [`Mood::spirits`]
 //! (PSY-06).
 //!
-//! What feeds them so far: gunfire near him (`Ship::hear_bang`), his own ship's guns (`Ship::step`), and
-//! his meals, his grog and short commons (`mess`). The other rows of [`EVENTS`] are the old game's, and
-//! wait for something to call them (PSY-05): that is one line, `Person::appraise` for one man or
-//! `Ship::appraise` for all her people.
+//! What feeds them (PSY-05): gunfire near him (`Ship::hear_bang`), his own ship's guns (`Ship::step`) and
+//! her shot striking home (`Game::hits`); a wound of his own, what befalls his friend, his messmates and
+//! the officer he hates, a soaking and a good sleep (`tidings`); his meals, his grog and short commons
+//! (`mess`); a signal of praise (`ai`) and a prize taken (`Game::take_prize`). A flogging waits for there
+//! to be any (DIS-01). To feed them something else is a row of [`EVENTS`] and one line to call it:
+//! `Person::appraise` for one man, `Ship::appraise` for all her people.
 //!
 //! A stand-in. Nothing here is naval but the words of [`EVENTS`], and it belongs on the engine's `Mind`
-//! (`docs/STATUS.md`, "For Tachyon"). The game touches it in four places: `Person` (`character`,
-//! `appraise`, `fear`, `settle`), the CREW sheet ([`Mood::told`], [`Mood::spirits`]), signal 12
-//! ([`Mood::ease`]) and `mess::grumble` (how fast anger fades). With a mood in the engine those are what changes, and the two tables are what stays.
+//! (`docs/STATUS.md`, "For Tachyon"). The game touches it in three places: `Person` (`character`,
+//! `appraise`, `fear`, `settle`), the CREW sheet ([`Mood::told`], [`Mood::spirits`]) and `mess::grumble`
+//! (how fast anger fades). With a mood in the engine those are what changes, and the two tables are what stays.
 
 use tachyon::prelude::Rgb;
 
@@ -91,14 +93,17 @@ impl Feeling {
 pub enum Event {
     /// A gun, a ball striking home or a ball in the sea near him, by how loud and how near (PSY-02).
     Gunfire,
-    /// He is hurt.
+    /// He is hurt, by how badly.
     Struck,
-    /// A shipmate is killed, or hurt: by what the man was to him (`crew::weight`).
+    /// A shipmate is killed, or hurt (by how badly): by what the man was to him (`crew::weight`).
     MateKilled,
     MateHurt,
+    /// An officer he hates is killed, or hurt: by the same.
+    HatedKilled,
+    HatedHurt,
     /// His own ship's guns: a whole broadside of them is 1.
     Broadside,
-    /// Her shot strikes home.
+    /// Her shot strikes home: a whole broadside of it is 1.
     ShotHome,
     /// His grog, by the rum in it (a quarter of a pint is 1) and by how much he wanted it.
     Grog,
@@ -107,17 +112,35 @@ pub enum Event {
     /// A meal he had not enough of, or that had no grog to it (`mess::minds`): then, and for as long as it
     /// is not made good.
     ShortCommons,
-    /// Ten minutes in the rain.
+    /// He is wet through, by rain or by a sea that came aboard.
     Soaked,
-    /// He has slept his fill.
+    /// He has slept his fill: four hours of it, a watch below, is 1.
     Slept,
+    /// A signal of praise from the flagship: "Well done" (SIG-03).
+    WellDone,
     /// A flogging he was made to watch.
     Flogging,
     /// A prize taken.
     Prize,
 }
 
-/// What an event stirs in an ordinary man (0..1, of a weight of 1), and what he puts it down to.
+/// What a man puts a feeling down to: what happened, and to whom, if it was somebody to him (the man's
+/// number on the ship's books, `crew::Person::books`; kept small, for every man has fourteen of these and
+/// they are gone through at every tick).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Why {
+    pub event: Event,
+    pub who: Option<u16>,
+}
+
+impl From<Event> for Why {
+    fn from(event: Event) -> Why {
+        Why { event, who: None }
+    }
+}
+
+/// What an event stirs in an ordinary man (0..1, of a weight of 1; what it takes off him is less than 0),
+/// and what he puts it down to.
 pub struct Row {
     pub event: Event,
     pub why: &'static str,
@@ -126,19 +149,27 @@ pub struct Row {
 
 /// The events, by their number. A thing that comes again and again counts for little each time: a crew
 /// that fires briskly should end an action in good heart, not in ecstasy after two minutes. The figures
-/// are the old game's for a man of ordinary character, but for gunfire, which is PSY-02's.
-pub static EVENTS: [Row; 13] = [
+/// are the old game's for a man of ordinary character, but for these. Gunfire is PSY-02's. A shipmate
+/// killed or hurt was the same to every man on deck there; here it is all in what he was to them, and a
+/// friend's death is to be plain to see. Her shot striking home was reckoned by the ball, and is by the
+/// broadside here, or a 74's people would be five times as proud as a brig's who hit as often gun for gun.
+/// A soaking was too faint for anybody to notice. And the satisfactions of a hated officer's fall and of a
+/// signal of praise are new.
+pub static EVENTS: [Row; 16] = [
     Row { event: Event::Gunfire, why: "gunfire", stirs: &[(Feeling::Fear, 0.035)] },
     Row { event: Event::Struck, why: "his wound", stirs: &[(Feeling::Fear, 0.2), (Feeling::Anger, 0.13)] },
-    Row { event: Event::MateKilled, why: "a shipmate killed", stirs: &[(Feeling::Grief, 0.24), (Feeling::Fear, 0.11)] },
-    Row { event: Event::MateHurt, why: "a shipmate hurt", stirs: &[(Feeling::Grief, 0.08), (Feeling::Fear, 0.045)] },
+    Row { event: Event::MateKilled, why: "a shipmate killed", stirs: &[(Feeling::Grief, 0.45), (Feeling::Fear, 0.11)] },
+    Row { event: Event::MateHurt, why: "a shipmate hurt", stirs: &[(Feeling::Grief, 0.12), (Feeling::Fear, 0.045)] },
+    Row { event: Event::HatedKilled, why: "an officer he hated killed", stirs: &[(Feeling::Contentment, 0.5)] },
+    Row { event: Event::HatedHurt, why: "an officer he hates hurt", stirs: &[(Feeling::Contentment, 0.2)] },
     Row { event: Event::Broadside, why: "our own guns", stirs: &[(Feeling::Pride, 0.022), (Feeling::Hope, 0.013)] },
-    Row { event: Event::ShotHome, why: "our shot striking home", stirs: &[(Feeling::Pride, 0.055), (Feeling::Hope, 0.033)] },
+    Row { event: Event::ShotHome, why: "our shot striking home", stirs: &[(Feeling::Pride, 0.19), (Feeling::Hope, 0.115)] },
     Row { event: Event::Grog, why: "his grog", stirs: &[(Feeling::Contentment, 0.38)] },
     Row { event: Event::Fed, why: "a full belly", stirs: &[(Feeling::Contentment, 0.22)] },
     Row { event: Event::ShortCommons, why: "short commons", stirs: &[(Feeling::Anger, 0.13)] },
-    Row { event: Event::Soaked, why: "a soaking", stirs: &[(Feeling::Anger, 0.045)] },
+    Row { event: Event::Soaked, why: "a soaking", stirs: &[(Feeling::Anger, 0.15)] },
     Row { event: Event::Slept, why: "a good sleep", stirs: &[(Feeling::Contentment, 0.13)] },
+    Row { event: Event::WellDone, why: "a signal of praise", stirs: &[(Feeling::Pride, 0.13), (Feeling::Hope, 0.11), (Feeling::Fear, -0.15)] },
     Row { event: Event::Flogging, why: "a flogging", stirs: &[(Feeling::Fear, 0.18), (Feeling::Anger, 0.2), (Feeling::Shame, 0.065)] },
     Row { event: Event::Prize, why: "a prize taken", stirs: &[(Feeling::Pride, 0.44), (Feeling::Hope, 0.38)] },
 ];
@@ -146,6 +177,11 @@ pub static EVENTS: [Row; 13] = [
 impl Event {
     pub fn row(self) -> &'static Row {
         &EVENTS[self as usize]
+    }
+
+    /// The event, and the man it befell (his number on the books).
+    pub fn to(self, who: usize) -> Why {
+        Why { event: self, who: Some(who as u16) }
     }
 }
 
@@ -157,12 +193,12 @@ pub const NOTICED: f32 = 0.05;
 pub const PLAIN: f32 = 0.25;
 pub const STRONG: f32 = 0.6;
 
-/// One feeling as he has it: how strong (0..1), and the two events that have most to do with it, the
+/// One feeling as he has it: how strong (0..1), and the two things that have most to do with it, the
 /// first of them first, each with how much of it is theirs.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Felt {
     much: f32,
-    why: [(Option<Event>, f32); 2],
+    why: [(Option<Why>, f32); 2],
 }
 
 impl Felt {
@@ -179,12 +215,14 @@ pub struct Mood {
     felt: [Felt; KINDS],
 }
 
-/// A feeling as it is told on his sheet: "afraid", 0.47, "gunfire", 96 seconds.
+/// A feeling as it is told on his sheet: "afraid", 0.47, "gunfire", 96 seconds. If it was somebody it
+/// befell, `who` he is on the books (`screen::reason` puts a name to him).
 pub struct Told {
     pub nature: &'static Nature,
     pub much: f32,
     pub word: &'static str,
     pub event: Option<Event>,
+    pub who: Option<usize>,
     pub why: &'static str,
     /// Seconds until nobody would notice it any more, if nothing stirs it again.
     pub lasts: f32,
@@ -197,15 +235,22 @@ impl Mood {
     }
 
     /// Something has happened, and he feels about it as such a man does.
-    pub fn appraise(&mut self, event: Event, weight: f32, who: &Character) {
-        for &(what, much) in event.row().stirs {
-            self.feel(what, much * weight * (what.nature().share)(who), event);
+    pub fn appraise(&mut self, why: impl Into<Why>, weight: f32, who: &Character) {
+        let why = why.into();
+        for &(what, much) in why.event.row().stirs {
+            let much = much * weight * (what.nature().share)(who);
+            if much < 0.0 {
+                self.ease(what, -much);
+            } else {
+                self.feel(what, much, why);
+            }
         }
     }
 
     /// So much more of a feeling, for a reason. It takes up a part of the room that is left in him, so
     /// the more he feels already the less it adds.
-    pub fn feel(&mut self, what: Feeling, more: f32, why: Event) {
+    pub fn feel(&mut self, what: Feeling, more: f32, why: impl Into<Why>) {
+        let why = why.into();
         let f = &mut self.felt[what as usize];
         let more = more.clamp(0.0, 1.0) * (1.0 - f.much);
         f.much += more;
@@ -252,8 +297,9 @@ impl Mood {
                 nature: n,
                 much: f.much,
                 word: n.words[(f.much >= PLAIN) as usize + (f.much >= STRONG) as usize],
-                event: f.why[0].0,
-                why: f.why[0].0.map_or("", |e| e.row().why),
+                event: f.why[0].0.map(|w| w.event),
+                who: f.why[0].0.and_then(|w| w.who).map(|n| n as usize),
+                why: f.why[0].0.map_or("", |w| w.event.row().why),
                 lasts: (n.fades)(who) * (f.much / NOTICED).ln(),
             })
             .collect();
@@ -292,7 +338,7 @@ mod tests {
             assert_eq!(r.event as usize, i, "{:?} is out of its place", r.event);
             let m = after(r.event, 1.0, &Character::ORDINARY);
             for f in ALL {
-                let much = r.stirs.iter().find(|s| s.0 == f).map_or(0.0, |s| s.1);
+                let much = r.stirs.iter().find(|s| s.0 == f).map_or(0.0, |s| s.1.max(0.0));
                 assert!((m.strength(f) - much).abs() < 1e-5, "{:?} stirs {} of {f:?}", r.event, m.strength(f));
             }
         }
@@ -400,6 +446,40 @@ mod tests {
         assert!((before - 0.1 - fear(&m)).abs() < 1e-5 && why(&m) == "gunfire");
         m.ease(Feeling::Fear, 1.0);
         assert!(fear(&m) == 0.0 && m.told(&who).iter().all(|t| t.nature.feeling != Feeling::Fear));
+    }
+
+    #[test]
+    fn praise_lifts_him_and_takes_something_off_his_fear() {
+        let who = Character::ORDINARY;
+        let mut m = Mood::default();
+        m.feel(Feeling::Fear, 0.4, Event::Gunfire);
+        m.appraise(Event::WellDone, 1.0, &who);
+        assert!((m.strength(Feeling::Fear) - 0.25).abs() < 1e-5 && (m.strength(Feeling::Pride) - 0.13).abs() < 1e-5);
+        assert_eq!(m.told(&who).iter().find(|t| t.nature.feeling == Feeling::Fear).map(|t| t.why), Some("gunfire"), "what is left of it is still the guns' doing");
+        // It does not take off more than there is.
+        for _ in 0..3 {
+            m.appraise(Event::WellDone, 1.0, &who);
+        }
+        assert_eq!(m.strength(Feeling::Fear), 0.0);
+    }
+
+    #[test]
+    fn he_knows_whom_he_grieves_for() {
+        let who = Character::ORDINARY;
+        let mut m = Mood::default();
+        let first = |m: &Mood| m.told(&who).first().map(|t| (t.event.unwrap(), t.who)).unwrap();
+        // Of men he hardly knew it is all one to him who they were.
+        for _ in 0..4 {
+            m.appraise(Event::MateKilled, 0.1, &who);
+        }
+        assert_eq!(first(&m), (Event::MateKilled, None));
+        assert!((m.strength(Feeling::Grief) - (1.0 - 0.955f32.powi(4))).abs() < 1e-5);
+        // His messmate hurt, and his friend killed: each is a grief of its own, and the friend's the greater.
+        m.appraise(Event::MateHurt.to(7), 0.5, &who);
+        m.appraise(Event::MateKilled.to(12), 1.0, &who);
+        assert_eq!(first(&m), (Event::MateKilled, Some(12)));
+        m.fade(3600.0, &who);
+        assert_eq!(first(&m), (Event::MateKilled, Some(12)), "an hour later too");
     }
 
     #[test]

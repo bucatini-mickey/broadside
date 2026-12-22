@@ -956,7 +956,7 @@ pub fn look_at(g: &Game, p: Pos) -> Vec<(String, Rgb)> {
                 // What he feels, and at what: "afraid (gunfire), at ease (a full belly)".
                 let told = feelings(you, person);
                 if let Some(first) = told.first() {
-                    let line: Vec<String> = told.iter().map(|e| format!("{} ({})", e.word, e.why)).collect();
+                    let line: Vec<String> = told.iter().map(|e| format!("{} ({})", e.word, reason(g, person, e))).collect();
                     out.push((format!("  {}", line.join(", ")), first.nature.colour));
                 }
             }
@@ -995,6 +995,32 @@ const LIFTED: f32 = 0.06;
 /// nothing to tell.
 fn feelings(ship: &Ship, p: &Person) -> Vec<mood::Told> {
     if ship.able(p) { p.mood.told(&p.character()) } else { Vec::new() }
+}
+
+/// The man of this number on the books of the ship `p` belongs to.
+pub fn shipmate<'a>(g: &'a Game, p: &Person, number: usize) -> Option<&'a Person> {
+    g.ships.get(p.books.0).and_then(|s| s.people.get(number))
+}
+
+/// Is he dead, aboard his own ship or the one he crossed to?
+fn fallen(g: &Game, p: &Person) -> bool {
+    let ship = &g.ships[p.crossed.unwrap_or(p.books.0)];
+    let him = ship.people.iter().find(|q| q.books == p.books).and_then(|q| q.thing);
+    him.and_then(|id| ship.craft.scene.life.get(id)).is_some_and(|c| !c.alive)
+}
+
+/// What a man puts a feeling down to: "gunfire", "his friend Moro Kal killed", "Aro Ven, whom he hates, hurt".
+pub fn reason(g: &Game, p: &Person, e: &mood::Told) -> String {
+    let Some((n, him)) = e.who.and_then(|n| Some((n, shipmate(g, p, n)?))) else { return e.why.into() };
+    let him = him.name();
+    let tie = if p.ties.friend == Some(n) { "friend" } else { "messmate" };
+    match e.event {
+        Some(mood::Event::MateKilled) => format!("his {tie} {him} killed"),
+        Some(mood::Event::MateHurt) => format!("his {tie} {him} hurt"),
+        Some(mood::Event::HatedKilled) => format!("{him}, whom he hated, killed"),
+        Some(mood::Event::HatedHurt) => format!("{him}, whom he hates, hurt"),
+        _ => e.why.into(),
+    }
 }
 
 /// How a man is, for the roster: what ails him, or if he is fit what he feels, once it is plain to see.
@@ -1044,7 +1070,7 @@ fn draw_crew(f: &mut Frame, g: &Game, ui: &mut Ui, r: Rect) {
             // (Short commons are not got over until they are at an end: LIF-06.)
             let goes_on = e.event == Some(mood::Event::ShortCommons) && mess::minds(p, g.time) > 0.0;
             let lasts = if goes_on { "until it is made good".into() } else { format!("gone in {}", span(e.lasts as f64)) };
-            f.text_clip(r.x + 22, y, r.w - 22, &format!("{:>3.0}%  {}, {lasts}", e.much * 100.0, e.why), t.text, t.bg);
+            f.text_clip(r.x + 22, y, r.w - 22, &format!("{:>3.0}%  {}, {lasts}", e.much * 100.0, reason(g, p, e)), t.text, t.bg);
             y += 1;
         }
         if told.is_empty() && you.able(p) {
@@ -1062,7 +1088,7 @@ fn draw_crew(f: &mut Frame, g: &Game, ui: &mut Ui, r: Rect) {
         let watch = if p.starboard_watch { "starboard watch" } else { "larboard watch" };
         let gun = p.gun.map(|(g, n)| if n == 0 { format!(", captain of gun {}", g + 1) } else { format!(", no. {} at gun {}", n + 1, g + 1) }).unwrap_or_default();
         let mess = match p.ties.mess { 0 => "dines alone".to_string(), 1 => "the officers' mess".to_string(), m => format!("mess {}", m - 1) };
-        let who = |i: Option<usize>| i.and_then(|i| you.people.get(i)).map(|q| format!("{} ({})", q.name(), q.role.name()));
+        let who = |n: Option<usize>| n.and_then(|n| shipmate(g, p, n)).map(|q| format!("{} ({}{})", q.name(), q.role.name(), if fallen(g, q) { ", dead" } else { "" }));
         let mut ties = format!("{watch}{gun}; {mess}");
         if let Some(f) = who(p.ties.friend) {
             ties += &format!("; friend {f}");

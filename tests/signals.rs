@@ -419,7 +419,7 @@ fn report_your_damage_is_answered_in_the_log_and_by_flags_that_nobody_obeys() {
 
 #[test]
 fn well_done_heartens_the_company() {
-    let fear = |signal: bool| {
+    let company = |signal: bool| {
         let mut g = squadron(5);
         for p in g.ships[1].people.iter_mut() {
             p.mood = Mood::default();
@@ -430,10 +430,17 @@ fn well_done_heartens_the_company() {
             ask(&mut g, 12, Addressee::Ship(1));
         }
         run(&mut g, 60.0);
-        g.ships[1].dread()
+        g
     };
-    let (with, without) = (fear(true), fear(false));
-    assert!(with < without - 0.06, "{with:.2} with it, {without:.2} without");
+    let (with, without) = (company(true), company(false));
+    let (a, b) = (with.ships[1].dread(), without.ships[1].dread());
+    assert!(a < b - 0.06, "{a:.2} with it, {b:.2} without");
+    // It is an event like the rest (PSY-05): they are proud of it, and hopeful, and put it down to the signal;
+    // nobody is but those it was made to.
+    let why = |g: &Game, i: usize| g.ships[i].people.iter().filter(|p| p.mood.told(&p.character()).iter().any(|t| t.nature.feeling == Feeling::Pride && t.why == "a signal of praise")).count();
+    assert_eq!((why(&with, 1), why(&with, 2), why(&without, 1)), (with.ships[1].people.len(), 0, 0));
+    let hope = |g: &Game| g.ships[1].people.iter().map(|p| p.mood.strength(Feeling::Hope)).sum::<f32>() / g.ships[1].people.len() as f32;
+    assert!(hope(&with) > 0.09 && hope(&without) == 0.0);
 }
 
 // ------------------------------------------------------------ SIG-11

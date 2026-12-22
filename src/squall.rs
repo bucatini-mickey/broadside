@@ -23,7 +23,7 @@
 //!
 //! Nothing here is naval but the words: a cell of wind and rain going over the sea belongs in Tachyon
 //! beside the wind and the fog (noted in `docs/STATUS.md`, not built there). Not yet: the sea it raises
-//! (the waves go by the general wind), rain that wets men and powder (ENV-21), lightning, and squalls
+//! (the waves go by the general wind), rain that spoils powder (ENV-21; it wets men), lightning, and squalls
 //! that belong to a stormy quarter of a wind field (ENV-02).
 
 use crate::fog::{self, Bank};

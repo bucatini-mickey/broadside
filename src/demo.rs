@@ -101,6 +101,7 @@ impl Demo {
                 "DEMO. Your first lieutenant has the deck and fights her (L: you take it).",
                 "Look at: the gun crews on the ship pane working the nine-step drill (ORDERS, 3: each gun's step).",
                 "Look at: CREW (2): the list says who is afraid. up/down picks a man: his sheet has what he feels, why, and how long it will last him. The brave take it better than the timid.",
+                "Look at: when a man is hit (the log names him), his friend's sheet, and a messmate's: they are the sadder for it, at once if they saw it, or when word reaches them.",
                 "Look at: the chart, her line of fire (+) and the fall of shot called in the log (over, short, to the left).",
                 "Look at: the strip under the chart: the wind drifts and gusts (a puff, a lull) and now and then comes round; the log says when.",
                 "Try: p asks a gun captain where his shot would fall; t takes up the glass, Tab holds her; space pauses; . faster.",
@@ -108,7 +109,7 @@ impl Demo {
             Demo::Boarding => &[
                 "DEMO. You are fouled with the enemy brig and your boarders are away (B calls them back); hers come too.",
                 "Look at: the ship pane, your men crossing at the rail and the fight on her deck; her bill turning out to repel.",
-                "Look at: CREW (2): who is across, who is hurt; the log names the fallen, who broke and ran, the worst wounds.",
+                "Look at: CREW (2): who is across, who is hurt; the log names the fallen, who broke and ran, the worst wounds. In some minutes those who have lost a friend or a messmate are grieving, and their sheets say for whom.",
                 "When a deck is lost her captain strikes, and the game ends. Your lieutenant has the deck if she cuts free (L). Space pauses; , slower.",
             ],
             Demo::Line => &[
@@ -124,7 +125,7 @@ impl Demo {
             ],
             Demo::Squadron => &[
                 "DEMO. The SIGNALS panel (4) is open. up/down chooses a signal, left/right to whom, Enter makes it.",
-                "Try: No. 2 (form line) to the squadron, then No. 1 (engage); No. 8 asks a ship to report her damage.",
+                "Try: No. 2 (form line) to the squadron, then No. 1 (engage); No. 8 asks a ship to report her damage, and No. 12 (well done) puts heart into her people.",
                 "Look at: a hand bends the flags on (8-20 s), each consort's lookout reads them by range (log), and her captain acts by his discipline.",
                 "Try: b to beat to quarters, n to name a mark, f to fire as they bear; L lets your lieutenant fight your own ship.",
             ],

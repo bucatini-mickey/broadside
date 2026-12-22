@@ -12,7 +12,7 @@
 //! his caution tell him ([`shorten_sail`]).
 
 use crate::crew::Person;
-use crate::mood::Feeling;
+use crate::mood::Event;
 use crate::rigging;
 use crate::ship::{wrap, Fire, Note, Ship};
 use crate::signals::{self, Addressee, Effect, Request, Signal};
@@ -502,10 +502,8 @@ fn obey(cap: &mut Captain, ship: &mut Ship) {
             ship.orders.signal = Some(Request { number: signals::damage_reply(state), to: Addressee::Ship(h.from), reply: true });
         }
         Effect::WellDone => {
-            // A word of praise: the men are heartened, a little of their fear goes. (It is to be an event like the rest: PSY-05.)
-            for p in ship.people.iter_mut() {
-                p.mood.ease(Feeling::Fear, 0.15);
-            }
+            // A word of praise, read out to all hands: they are proud of it, and hopeful, and the less afraid.
+            ship.appraise(Event::WellDone, 1.0);
             ship.notes.push(Note { text: format!("The {}'s company are heartened by the signal.", ship.name), urgent: h.from == 0 });
         }
         _ => {}

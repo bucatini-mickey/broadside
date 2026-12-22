@@ -8,7 +8,8 @@
 
 use crate::melee::{Arms, Fray, Weapon};
 use crate::mess::{Ate, Errand, Tot};
-use crate::mood::{Character, Event, Feeling, Mood};
+use crate::mood::{Character, Feeling, Mood, Why};
+use crate::tidings::Was;
 use tachyon::lang::Culture;
 use tachyon::life::species;
 use tachyon::prelude::*;
@@ -165,12 +166,17 @@ pub struct Person {
     pub arms: Arms,
     /// The state of his fighting: timers, nerve, who hurt him (`melee`).
     pub fray: Fray,
+    /// The ship on whose books he is (id), and his number on them: his place on her roll, by which his
+    /// shipmates' ties know him wherever he goes.
+    pub books: (usize, usize),
     /// His mess, particular friend and hated officer (`bind`).
     pub ties: Ties,
     /// What he has lost for good: hands, feet, eyes (`Losses`).
     pub lost: Losses,
     /// What he feels now, and why: fear is one of his feelings (`mood`).
     pub mood: Mood,
+    /// How he was when his ship last looked at him (`tidings`): what has changed since is what has happened to him.
+    pub was: Was,
     /// The last meal he had, and his last grog (`mess`).
     pub ate: Option<Ate>,
     pub tot: Option<Tot>,
@@ -226,8 +232,8 @@ pub struct Cravings {
 }
 
 /// Who a man belongs with (`docs/legacy/18` s4 plan: "messmates, a particular
-/// friend, a hated officer, so a shipmate killed means that shipmate"). Places
-/// are indices into the roll of the ship he belongs to.
+/// friend, a hated officer, so a shipmate killed means that shipmate"). They are
+/// numbers on the books of the ship he belongs to (`Person::books`), which are places on her roll.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Ties {
     /// His mess: the captain dines alone (0), the officers together (1), the
@@ -242,7 +248,7 @@ pub struct Ties {
 /// Men to a mess (a seaman's mess at the long table between two guns).
 pub const MESS_SIZE: usize = 8;
 
-/// Tell off messes, friends and grudges for a company. Drawn from a stream of
+/// Number a company on the books and tell off its messes, friends and grudges. Drawn from a stream of
 /// its own so nothing else about the company changes.
 pub fn bind(people: &mut [Person]) {
     let mut seed = people.len() as u64 * 7919;
@@ -250,8 +256,8 @@ pub fn bind(people: &mut [Person]) {
         seed = seed.wrapping_mul(131).wrapping_add(p.family.bytes().fold(3u64, |h, b| h.wrapping_mul(257).wrapping_add(b as u64)));
     }
     let mut rng = Rng::new(seed);
-    for p in people.iter_mut() {
-        p.ties = Ties::default();
+    for (i, p) in people.iter_mut().enumerate() {
+        (p.books.1, p.ties) = (i, Ties::default());
     }
     let officer = |p: &Person| matches!(p.role, Role::Captain | Role::Lieutenant | Role::Midshipman);
     let mut next: Vec<(bool, u16, usize)> = vec![(false, 2, 0), (true, 2, 0)];
@@ -317,18 +323,20 @@ pub fn bind(people: &mut [Person]) {
 
 /// How much what befalls `b` weighs on `a`, from his ties: a particular friend
 /// 1.0, a messmate 0.5, any other shipmate 0.1, himself 0, and an officer he
-/// hates -0.5 (his hurt is a satisfaction, not a grief). Indices are into the
-/// roll both belong to.
+/// hates -0.5 (his hurt is a satisfaction, not a grief). A man of another ship
+/// is nothing to him. Both are places in `people`, all who are aboard a ship,
+/// whosesoever they are.
 pub fn weight(people: &[Person], a: usize, b: usize) -> f32 {
-    if a == b || a >= people.len() || b >= people.len() {
+    let (Some(x), Some(y)) = (people.get(a), people.get(b)) else { return 0.0 };
+    if x.books == y.books || x.books.0 != y.books.0 {
         return 0.0;
     }
-    let t = people[a].ties;
-    if t.friend == Some(b) {
+    let (t, him) = (x.ties, Some(y.books.1));
+    if t.friend == him {
         1.0
-    } else if t.grudge == Some(b) {
+    } else if t.grudge == him {
         -0.5
-    } else if t.mess == people[b].ties.mess && t.mess >= 2 {
+    } else if t.mess == y.ties.mess && t.mess >= 2 {
         0.5
     } else {
         0.1
@@ -466,10 +474,11 @@ impl Person {
     }
 
     /// Something has happened to him or before his eyes, and he feels about it as such a man does
-    /// (PSY-04). `weight` is how much of it there was: 1 is the whole of what `mood::EVENTS` says.
-    pub fn appraise(&mut self, event: Event, weight: f32) {
+    /// (PSY-04). `weight` is how much of it there was: 1 is the whole of what `mood::EVENTS` says. (An
+    /// `Event`, or if it befell somebody he knows, `Event::to` with the man's number.)
+    pub fn appraise(&mut self, why: impl Into<Why>, weight: f32) {
         let who = self.character();
-        self.mood.appraise(event, weight, &who);
+        self.mood.appraise(why, weight, &who);
     }
 
     /// `dt` seconds go by, and what he feels fades.
@@ -569,9 +578,11 @@ fn person(culture: &Culture, bg: &Background, rng: &mut Rng) -> Person {
         boarding: false,
         arms,
         fray: Fray::default(),
+        books: (0, 0),
         ties: Ties::default(),
         lost: Losses::default(),
         mood: Mood::default(),
+        was: Was::default(),
         ate: None,
         tot: None,
         errand: None,
@@ -743,7 +754,7 @@ pub fn embark(scene: &mut Scene, kinds: &[(Role, KindId)], p: &mut Person, at: P
 pub const FEAR_RANGE: f32 = 400.0;
 
 /// How much of a report of `loud` (1 = a gun, a ball striking home 1.5, a ball in the sea 0.5) reaches
-/// men `dist` metres off, which is what it weighs with them as [`Event::Gunfire`]: nothing beyond
+/// men `dist` metres off, which is what it weighs with them as `mood::Event::Gunfire`: nothing beyond
 /// [`FEAR_RANGE`], and more the nearer it is (PSY-02).
 pub fn reaches(dist: f32, loud: f32) -> f32 {
     loud * (1.0 - dist / FEAR_RANGE).max(0.0)

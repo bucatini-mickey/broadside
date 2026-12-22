@@ -12,16 +12,18 @@ use crate::foul::{self, Foul};
 use crate::glass;
 use crate::melee;
 use crate::mess;
+use crate::mood::Event;
 use crate::rigging::{self, Gave};
 use crate::screen::points;
 use crate::ship::{wrap, Fire, Mark, Ship};
 use crate::signals::{self, Reading};
 use crate::squall::Squall;
+use crate::tidings;
 use crate::weather::{self, Weather};
 use tachyon::ballistics::{Ballistics, Body, Shot, ShotEvent, V3};
 use tachyon::craft::{self, CraftEvent};
 use tachyon::lang::Culture;
-use tachyon::life::body::{DamageKind, Height, WoundKind};
+use tachyon::life::body::{DamageKind, Height, Injury, Tissue, WoundKind};
 use tachyon::life::LifeEvent;
 use tachyon::prelude::*;
 use tachyon::sea::{Sea, SeaSettings, Whirlpool};
@@ -69,6 +71,8 @@ const SQUALL_COURSE: f32 = 1.92;
 /// rail under; and this far, on her beam ends.
 pub const LAID_OVER: f32 = 12.0 * std::f32::consts::PI / 180.0;
 pub const BEAM_ENDS: f32 = 20.0 * std::f32::consts::PI / 180.0;
+/// A ball struck at a place if its way passed this near it (m).
+const ON_ITS_WAY: f32 = 5.0;
 /// The colours of what the officer of the watch says when it cannot wait, and of what carries away.
 const URGENT: Rgb = Rgb(255, 200, 120);
 const CARRIED_AWAY: Rgb = Rgb(255, 150, 100);
@@ -426,15 +430,20 @@ impl Game {
             }
         }
         self.rigging_news();
-        // Hulls float, sail and roll; their people live.
+        // Hulls float, sail and roll; their people live, and get wet if it rains on them (ENV-21).
         for (s, air) in self.ships.iter_mut().zip(&airs) {
             s.craft.step(&self.sea, *air);
+            let rain = self.weather.squalls.rains(s.craft.x, s.craft.y);
+            if rain > 0.0 {
+                tidings::rain_on(s, rain, dt);
+            }
         }
         self.collide_ships();
         self.foul_step(dt);
         self.melee_step(dt);
         self.signal_step(dt);
         // Shot in flight.
+        let flying = self.shots.shots.clone();
         {
             let mut bodies: Vec<Body> = self.ships.iter_mut().map(|s| s.craft.body(s.id)).collect();
             self.shots.step(dt, Some(&self.sea), self.wind, &mut bodies);
@@ -443,8 +452,9 @@ impl Game {
         for s in self.ships.iter_mut() {
             s.craft.take_hits(s.id, &events, &self.sea);
         }
-        self.hits(&events);
+        self.hits(&events, &flying);
         self.news();
+        self.word_from_abroad();
         // Smoke drifts on the wind where it hangs, and thins; flashes fade.
         for (m, ttl) in &mut self.smoke {
             let air = self.weather.at(m.x, m.y);
@@ -482,6 +492,34 @@ impl Game {
         self.falls.push(Forecast { shooter: owner, target: self.ships[owner].orders.target, track, due });
     }
 
+    /// The ball that has struck ship `body` at a place, if that is where it came aboard her: its place among
+    /// `flying`, all that were in the air as the tick began. It is the one whose way since then passes there
+    /// (the engine does not say whose a strike is).
+    fn ball_that_struck(&self, flying: &[Shot], body: usize, at: V3) -> Option<usize> {
+        let dot = |u: V3, v: V3| u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+        let off = |s: &Shot| {
+            let (way, to) = (s.vel.map(|v| v * SECS as f32), [at[0] - s.pos[0], at[1] - s.pos[1], at[2] - s.pos[2]]);
+            let t = (dot(to, way) / dot(way, way).max(1e-6)).clamp(0.0, 1.0);
+            let miss = [to[0] - t * way[0], to[1] - t * way[1], to[2] - t * way[2]];
+            dot(miss, miss).sqrt()
+        };
+        let (k, near) = flying.iter().map(off).enumerate().min_by(|a, b| a.1.total_cmp(&b.1))?;
+        let craft = &self.ships[body].craft;
+        let was = craft.placement().to_local(flying[k].pos).map(|v| v.floor() as i32);
+        (near < ON_ITS_WAY && !craft.in_footprint(was[0], was[1])).then_some(k)
+    }
+
+    /// What befell men aboard a ship not their own is known at home soon after.
+    fn word_from_abroad(&mut self) {
+        for i in 0..self.ships.len() {
+            for (of, what) in std::mem::take(&mut self.ships[i].abroad) {
+                if let Some(home) = self.ships.get_mut(of.0) {
+                    tidings::from_abroad(home, of, what);
+                }
+            }
+        }
+    }
+
     /// The balls due down by now come down on the sea: a ball that would have struck some ship is
     /// no splash to call (the strike is told in the log); the rest her spotter notes, how far over
     /// or short of her mark and how far to either side, the mark as she lies now.
@@ -508,15 +546,21 @@ impl Game {
         }
     }
 
-    /// What shot did: splinters among the men, guns dismounted, men struck.
-    fn hits(&mut self, events: &[ShotEvent]) {
+    /// What shot did (`flying`: all that was in the air as the tick began): splinters among the men, guns
+    /// dismounted, men struck, and the people who sent it the prouder.
+    fn hits(&mut self, events: &[ShotEvent], flying: &[Shot]) {
         let mut struck = vec![0u32; self.ships.len()];
+        let mut home: Vec<usize> = Vec::new();
         for e in events {
             match e {
                 ShotEvent::Struck { body, cell, energy, through, .. } => {
                     struck[*body] += 1;
                     let at = self.ships[*body].craft.placement().cell_to_world(*cell);
                     self.ships[*body].hear_bang(at[0], at[1], 1.5);
+                    if let Some(ball) = self.ball_that_struck(flying, *body, at).filter(|k| !home.contains(k)) {
+                        home.push(ball);
+                        self.strikes_home(flying[ball].owner, *body);
+                    }
                     self.marks.push(Mark2 { at, ch: '#', fg: Rgb(255, 150, 60), ttl: 3.0 });
                     // Splinters: a ball through oak throws a spray of jagged
                     // wood inboard, which did more killing than the shot.
@@ -566,6 +610,16 @@ impl Game {
                 let msg = format!("The {} is struck {} time{}.", self.ships[i].name, n, if *n > 1 { "s" } else { "" });
                 self.say(msg, c);
             }
+        }
+    }
+
+    /// A ball of ship `from`'s has struck ship `to`: if she is an enemy, and no fog or rain hides her, it does
+    /// those good who sent it to see it strike (PSY-05).
+    fn strikes_home(&mut self, from: Option<usize>, to: usize) {
+        let Some(from) = from.filter(|&f| self.ships[f].faction != self.ships[to].faction) else { return };
+        if glass::weather_hides(self, from, to).is_none() {
+            let s = &mut self.ships[from];
+            s.appraise_who(Event::ShotHome, 2.0 / s.guns.len() as f32, Ship::sees_out);
         }
     }
 
@@ -648,6 +702,10 @@ impl Game {
             }
             let life_events = std::mem::take(&mut s.craft.scene.life.events);
             for e in &life_events {
+                // (A fall through a hole in the deck hurts as shot does.)
+                if let LifeEvent::Fell { who, injury: Some(hurt), .. } = e {
+                    tidings::struck(s, *who, how_badly(hurt));
+                }
                 let show = match e {
                     LifeEvent::Died { .. } => in_sight[i],
                     LifeEvent::Collapsed(_) => i == 0,
@@ -912,7 +970,14 @@ impl Game {
     }
 }
 
-/// Put a shot or splinter wound into a man's body; says what it did.
+/// How badly a man is hurt by a wound, to himself and to those who see it: from a quarter, for a graze, to 1
+/// for a limb carried away, a bone broken or a wound as deep as that, or half as deep in his vitals.
+fn how_badly(hurt: &Injury) -> f32 {
+    let deep = |&(part, _, _, severity): &(usize, WoundKind, Tissue, f32)| if hurt.organ == Some(part) { 4.0 * severity } else { 2.0 * severity };
+    if hurt.severed.is_some() { 1.0 } else { hurt.wounds.iter().map(deep).fold(0.25, f32::max).min(1.0) }
+}
+
+/// Put a shot or splinter wound into a man's body; says what it did. He feels it, and so do those who see it.
 pub fn wound(ship: &mut Ship, id: ThingId, kind: DamageKind, force: f32, rng: &mut Rng) -> Option<String> {
     let life = &mut ship.craft.scene.life;
     let ci = life.creatures.iter().position(|c| c.thing == id && c.alive)?;
@@ -922,6 +987,7 @@ pub fn wound(ship: &mut Ship, id: ThingId, kind: DamageKind, force: f32, rng: &m
     let part = c.body.pick_part(&plan, Height::High, rng)?;
     let inj = c.body.strike(&plan, part, kind, force, rng);
     c.mind.alarmed = true;
+    tidings::struck(ship, id, how_badly(&inj));
     let name = |i: usize| plan.parts[i].name.clone();
     Some(match (inj.severed, inj.organ, inj.worst()) {
         (Some(p), _, _) => format!("his {} is carried away", name(p)),
@@ -1174,6 +1240,9 @@ impl Game {
             p.home = None;
             p.boarding = false;
         }
+        // It does all the captor's people good, at home and on her deck (PSY-05).
+        self.ships[y].appraise(Event::Prize, 1.0);
+        self.ships[x].people.iter_mut().filter(|p| p.books.0 == y).for_each(|p| p.appraise(Event::Prize, 1.0));
         let master = crew[0];
         let (captor, prize_name, master_name) = (self.ships[y].name.clone(), self.ships[x].name.clone(), self.ships[x].people[master].name());
         // Her colours are the captor's now; the rest of the boarders come home, and her prize master commands.

@@ -18,6 +18,7 @@ use crate::rigging::{self, Gave, Rigging};
 use crate::signals::{self, Flying, Hoisting, Reading, Request};
 use crate::squall::Coming;
 use crate::stores::{self, Goods, Stores};
+use crate::tidings::{self, Befell, Word};
 use std::f32::consts::{PI, TAU};
 use tachyon::ballistics::{elevation_for, Shot};
 use tachyon::craft::Craft;
@@ -121,6 +122,10 @@ pub struct Ship {
     pub stores: Stores,
     /// Her people's meals: the one that is on, and the next (LIF-05).
     pub mess: Mess,
+    /// Word of the hurt and the dead that is going round among her people; and what befell men of other
+    /// ships who are aboard her, for the game to take home to theirs (`tidings`).
+    pub word: Vec<Word>,
+    pub abroad: Vec<((usize, usize), Befell)>,
     pub struck: bool,
     /// Guns waiting to fire in a ripple: (gun, seconds).
     pub ripple: Vec<(usize, f32)>,
@@ -212,6 +217,7 @@ impl Ship {
         let crew_kinds = crew::kinds(&mut craft.scene.things);
         let per_gun: Vec<usize> = layout.guns.iter().map(|g| hull::battery(class, g).crew()).collect();
         let mut people = crew::company(culture, class.max_crew as usize, layout.guns.len(), &per_gun, &mut rng);
+        people.iter_mut().for_each(|p| p.books.0 = id);
         let guns = vec![GunState::default(); layout.guns.len()];
         let mut ship = Ship {
             id,
@@ -235,6 +241,8 @@ impl Ship {
             coming: None,
             stores,
             mess: Mess::default(),
+            word: Vec::new(),
+            abroad: Vec::new(),
             struck: false,
             ripple: Vec::new(),
             player,
@@ -703,6 +711,7 @@ impl Ship {
         }
         self.hear_orders(dt);
         self.settle_nerves(dt);
+        tidings::step(self);
         self.signal_work(dt);
         self.steer(dt, wind);
         self.make_sail(dt, wind);
@@ -721,11 +730,25 @@ impl Ship {
     /// Something happens that all her own people take in, each by his character (PSY-04): not the dead,
     /// nor men of another ship who are aboard her.
     pub fn appraise(&mut self, event: Event, weight: f32) {
+        self.appraise_who(event, weight, |_, _| true);
+    }
+
+    /// The same, but only for those of them who `know` of it.
+    pub fn appraise_who(&mut self, event: Event, weight: f32, know: impl Fn(&Ship, &Person) -> bool) {
         for i in 0..self.people.len() {
-            if self.people[i].home.is_none() && self.alive(&self.people[i]) {
+            let p = &self.people[i];
+            if p.home.is_none() && self.alive(p) && know(self, p) {
                 self.people[i].appraise(event, weight);
             }
         }
+    }
+
+    /// Can a man see what goes on outside her? From the open deck he can, and from the guns, through her
+    /// ports; not from the decks under them, nor in his sleep.
+    pub fn sees_out(&self, p: &Person) -> bool {
+        let guns = self.layout.guns.iter().map(|g| g.pos.z).min().unwrap_or(self.layout.deck_z);
+        let eyes = p.thing.and_then(|id| self.craft.scene.life.get(id)).is_some_and(|c| !c.out && !c.mind.asleep && c.caps.sight > 0.0);
+        eyes && self.pos_of(p).is_some_and(|at| at.z >= guns)
     }
 
     /// A report of `loud` at sea-space (`x`, `y`) frightens her men within

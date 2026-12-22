@@ -70,7 +70,8 @@ fn a_dinner_and_his_grog_content_a_man_the_cheerful_the_most_and_it_wears_off_by
     let at_table = |p: &Person| content(p) * (((now - p.ate.unwrap().at) as f32) / 1200.0).exp();
     let (cheerful, gloomy) = (mean(a.s.people.iter().filter(|p| p.traits.optimism > 0.6), at_table), mean(a.s.people.iter().filter(|p| p.traits.optimism < 0.4), at_table));
     assert!(cheerful > 1.25 * gloomy, "cheerful men {cheerful:.2}, gloomy ones {gloomy:.2}");
-    a.run(3600 * 3);
+    // (At four the watch below is called, and is the better for its sleep: `tests/tidings.rs`.)
+    a.run(60 * 175);
     assert!(a.s.people.iter().all(|p| content(p) < 0.005), "forgotten by four o'clock");
 }
 

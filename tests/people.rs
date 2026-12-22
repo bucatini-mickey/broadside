@@ -74,6 +74,11 @@ fn what_befalls_a_shipmate_weighs_by_how_close_he_is() {
     assert!(crew::weight(&crew, a, stranger) > 0.0);
     let h = crew.iter().position(|p| p.ties.grudge.is_some()).unwrap();
     assert!(crew::weight(&crew, h, crew[h].ties.grudge.unwrap()) < 0.0, "his hurt is no grief to the man who hates him");
+    // They know each other by their numbers on the ship's books, wherever they stand; a man of the same number
+    // from another ship is nothing to him.
+    let mut deck = vec![crew[friend].clone(), crew[a].clone(), crew[friend].clone()];
+    deck[2].books.0 = 1;
+    assert_eq!((crew::weight(&deck, 1, 0), crew::weight(&deck, 1, 2)), (1.0, 0.0));
     // A different company is told off the same way again.
     let again = crew::company(&culture, 200, 20, &[6; 20], &mut Rng::new(9));
     assert!(crew.iter().zip(&again).all(|(x, y)| x.ties == y.ties));

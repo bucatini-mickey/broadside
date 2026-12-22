@@ -69,6 +69,12 @@ fn a_ship_that_has_struck_is_taken_by_the_boarders_on_her_deck() {
         assert!(p.home.is_none() && p.crossed.is_none() && g.ships[1].able(p), "{} is her crew, not a foreigner", p.name());
     }
     assert!(log_has(&g, "as a prize"), "{:?}", g.log.lines.iter().map(|l| &l.0).collect::<Vec<_>>());
+    // It does the captor's people good, at home and aboard the prize (PSY-05), and hers none.
+    let proud = |s: &broadside::ship::Ship, i: usize| s.people[i].mood.told(&s.people[i].character()).iter().any(|t| t.why == "a prize taken");
+    let own: Vec<usize> = (0..g.ships[0].people.len()).filter(|&i| g.ships[0].alive(&g.ships[0].people[i])).collect();
+    assert!(own.len() > 40 && own.iter().all(|&i| proud(&g.ships[0], i)));
+    assert!((0..g.ships[1].people.len()).all(|i| proud(&g.ships[1], i) == (g.ships[1].people[i].books.0 == 0)));
+    assert!(prize.crew.iter().all(|&i| g.ships[1].people[i].books.0 == 0));
     // The rest of the boarders come back aboard their own ship; the prize crew stay.
     run(&mut g, 90.0);
     assert!(board::foreigners(&g.ships[1], 0).is_empty(), "the other boarders are home");

@@ -22,7 +22,7 @@
 use broadside::game::{Game as World_, Scenario, SECS};
 use broadside::glass::{self, Glass};
 use broadside::signals::{self, Addressee, Request};
-use broadside::{ai, data, demo, fall, mess, screen, stores, weather};
+use broadside::{ai, data, demo, fall, mess, mood, screen, stores, weather};
 use broadside::demo::{Demo, DEMOS};
 use broadside::screen::{Mode, Panel, Ui};
 use broadside::ship::Fire;
@@ -579,6 +579,14 @@ fn main() -> io::Result<()> {
             let (fit, hurt, dead) = s.muster();
             let fought: u32 = s.people.iter().map(|p| p.fray.blows).sum();
             println!("  muster: the {} {fit} fit, {hurt} hurt, {dead} dead; {fought} blows struck in hand-to-hand by her men", s.name);
+        }
+        // What her people feel, as far as it is plain to see, and the balance of it all (PSY-05).
+        for s in &g.ships {
+            let men: Vec<_> = s.people.iter().filter(|p| s.able(p)).collect();
+            let plain = |n: &mood::Nature| men.iter().filter(|p| p.mood.strength(n.feeling) >= mood::PLAIN).count();
+            let felt: Vec<String> = mood::NATURES.iter().map(|n| (plain(n), n.words[1])).filter(|f| f.0 > 0).map(|(k, word)| format!("{k} {word}")).collect();
+            let spirits = men.iter().map(|p| p.mood.spirits()).sum::<f32>() / men.len().max(1) as f32;
+            println!("  mood: the {} {}, of {} on their feet; spirits {spirits:+.3}", s.name, if felt.is_empty() { "nobody much moved".into() } else { felt.join(", ") }, men.len());
         }
         // The meals her people have had, and what is left in the hold (LIF-05, SHP-11).
         for s in g.ships.iter().filter(|s| s.mess.served + s.mess.missed > 0) {
