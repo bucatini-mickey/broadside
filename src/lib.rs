@@ -10,9 +10,11 @@
 //! - `melee`: hand-to-hand fighting: cutlass, pike, pistol; wounds, nerve
 //! - `foul`: ships that meet slowly are made fast, and cut apart by hands at the rails
 //! - `ship`: a ship in commission: orders, helm, sail, quarters, guns
+//! - `rigging`: how much canvas she can carry in how much wind, and what gives when she has more set
 //! - `ai`: captains for the ships you don't command
 //! - `game`: the world at sea, shot and its consequences, scenarios
 //! - `weather`: the wind that drifts, gusts and comes round as weather passes (deterministic from the seed)
+//! - `squall`: squalls that come down on the wind: a wall of wind with rain behind it, seen coming
 //! - `fog`: fog banks that come down on the wind, and mist: what hides, as the sight model takes it
 //! - `signals`: the code book of numbered signals, and the locker that hoists, addresses and reads them
 //! - `contacts`: what a ship knows of the others (seen, hull down, lost)
@@ -34,7 +36,9 @@ pub mod game;
 pub mod glass;
 pub mod hull;
 pub mod melee;
+pub mod rigging;
 pub mod screen;
 pub mod signals;
 pub mod ship;
+pub mod squall;
 pub mod weather;

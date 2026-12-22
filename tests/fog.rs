@@ -336,7 +336,7 @@ fn flags_are_read_over_a_bank_lower_than_the_mastheads() {
     // Ten metres of fog hides both hulls from each other's decks; the lookouts aloft look over it.
     let (read, g) = read_through(Some(10.0));
     assert!(read.is_some_and(|t| t < 15.0), "{read:?}");
-    assert!(glass::fog_hides(&g, 0, 1) || glass::look(&g, 1, 1.0).hull_down, "her hull is hidden from your deck all the same");
+    assert!(glass::weather_hides(&g, 0, 1) == Some("fog") || glass::look(&g, 1, 1.0).hull_down, "her hull is hidden from your deck all the same");
 }
 
 #[test]

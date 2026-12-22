@@ -64,6 +64,45 @@ fn the_fog_demo_takes_the_brig_then_you_and_the_frigate_loses_you_until_it_has_p
 }
 
 #[test]
+fn the_squall_demo_costs_the_brig_her_topmast_and_you_nothing_if_you_shorten_sail() {
+    use broadside::glass;
+    use broadside::screen::Mode;
+    use broadside::squall::Told;
+    for seed in [1805u64, 1806] {
+        // As it opens you look to windward by eye at a squall your lookouts have just called, four minutes off.
+        let (g, ui) = setup(Demo::Squall, seed);
+        assert!(ui.mode == Mode::Glass && !ui.glass.glass);
+        assert!(glass::report(&g, &ui.glass)[0].starts_with("A dark squall that way"), "{:?}", glass::report(&g, &ui.glass));
+        let secs = g.ships[0].coming.expect("called").secs;
+        assert!((150.0..300.0).contains(&secs), "{secs:.0} s to look about you");
+        assert!(g.in_sight(1) && g.ships.iter().all(|s| s.set == 1.0), "you and she under all plain sail");
+        let gap = |g: &broadside::game::Game| (g.ships[0].craft.x - g.ships[1].craft.x).hypot(g.ships[0].craft.y - g.ships[1].craft.y);
+        let through = |sail: f32| {
+            let (mut g, _ui) = setup(Demo::Squall, seed);
+            let start = gap(&g);
+            for _ in 0..(600.0 / SECS) as usize {
+                // Three times `s` when the officer of the watch says it is close aboard, or not at all.
+                if g.weather.squalls.all[0].told == Told::Close {
+                    g.ships[0].orders.sail = sail;
+                }
+                g.tick();
+                if g.weather.squalls.all[0].told == Told::GoneBy {
+                    break;
+                }
+            }
+            assert!(g.weather.squalls.all[0].told == Told::GoneBy, "seed {seed}: it has not gone by in ten minutes");
+            assert!(g.ships[1].rigging.fallen().any(|s| s == "main topmast"), "seed {seed}: the brig kept her main topmast");
+            assert!(g.log.lines.iter().any(|(l, _)| l.contains(&format!("The {} has lost her main topmast", g.ships[1].name))));
+            (g.ships[0].rigging.amiss().len(), start - gap(&g))
+        };
+        let ((lost, _), (none, gained)) = (through(1.0), through(0.25));
+        assert!(lost >= 2, "seed {seed}: hold on, and only {lost} things give");
+        assert_eq!(none, 0, "seed {seed}: snugged down, nothing does");
+        assert!(gained > 60.0, "seed {seed}: and you gain on her while she tows her wreck: {gained:.0} m");
+    }
+}
+
+#[test]
 fn the_crew_demo_changes_the_watch_at_noon() {
     let (mut g, _ui) = setup(Demo::Crew, 1805);
     let below = |g: &broadside::game::Game| {

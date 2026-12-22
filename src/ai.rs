@@ -7,9 +7,12 @@
 //! cannot. A dull captain thinks less often, and so is always a little
 //! behind the action. A signal he has read from a ship of his own side comes
 //! before his own judgement and holds him for as long as his discipline says
-//! (`Captain::hear`, `Held`; `signals`).
+//! (`Captain::hear`, `Held`; `signals`). Before any of it come the wind and the
+//! canvas: he takes in sail for a squall in as good time as his seamanship and
+//! his caution tell him ([`shorten_sail`]).
 
 use crate::crew::Person;
+use crate::rigging;
 use crate::ship::{wrap, Fire, Note, Ship};
 use crate::signals::{self, Addressee, Effect, Request, Signal};
 use std::f32::consts::PI;
@@ -88,6 +91,18 @@ impl Captain {
         }
     }
 
+    /// How long before a squall strikes he takes in sail for it (seconds, SAIL-12): a careful seaman two
+    /// minutes and more, a careless one not until he feels it.
+    pub fn foresight(&self) -> f32 {
+        160.0 * self.skill * (0.4 + self.caution)
+    }
+
+    /// How much more sail than she can well carry he keeps on her (x1): the bold carry on, the careful
+    /// keep something in hand.
+    pub fn carries_on(&self) -> f32 {
+        1.25 + 0.6 * self.dash() - 0.4 * self.caution
+    }
+
     /// His nerve: his own, and the signal's if one is holding him.
     pub fn dash(&self) -> f32 {
         (self.aggression + self.held.filter(|h| h.understood).map(|h| h.effect.dash()).unwrap_or(0.0)).min(1.0)
@@ -162,6 +177,7 @@ pub fn command(cap: &mut Captain, ship: &mut Ship, others: &[Contact], sea: &Sea
         ship.orders.fire = Fire::Hold;
         ship.orders.quarters = false;
         ship.orders.boarders_away = false;
+        shorten_sail(cap, ship);
         return;
     }
     if ship.struck {
@@ -198,7 +214,25 @@ pub fn command(cap: &mut Captain, ship: &mut Ship, others: &[Contact], sea: &Sea
     }
     pursue(cap, ship, others, sea, wind, dt);
     obey(cap, ship);
+    shorten_sail(cap, ship);
 }
+
+/// Seamanship before all else (ENV-04, SAIL-12): whatever sail he would have for his mission, or a
+/// signal asks of him, he sets no more than he thinks she will carry in the wind she feels, and in
+/// good time before a squall his lookouts have seen coming, in the wind he expects of it (a poor
+/// seaman expects less than comes). Once it has blown by he makes sail again. In an ordinary breeze
+/// it changes nothing.
+fn shorten_sail(cap: &Captain, ship: &mut Ship) {
+    let mut wind = ship.felt;
+    if let Some(c) = ship.coming.filter(|c| c.secs <= cap.foresight()) {
+        wind = wind.max(c.blow * (0.75 + 0.25 * cap.skill));
+    }
+    let bears = cap.carries_on() / rigging::load(1.0, wind).max(0.01);
+    ship.orders.sail = ship.orders.sail.min(bears.max(STEERAGE));
+}
+
+/// The least canvas he keeps on her in a blow, to steer by.
+const STEERAGE: f32 = 0.15;
 
 /// Carry out the mission with the orders a player has.
 fn pursue(cap: &Captain, ship: &mut Ship, others: &[Contact], sea: &Sea, wind: (f32, f32), dt: f32) {
@@ -461,7 +495,8 @@ fn obey(cap: &mut Captain, ship: &mut Ship) {
             let state = hurt(ship);
             let (fit, hurt_men, dead) = ship.muster();
             let guns = ship.guns.iter().filter(|g| g.disabled).count();
-            let text = format!("The {} reports: {:.0} t of water in her, {guns} guns dismounted; {fit} fit, {hurt_men} hurt, {dead} dead.", ship.name, ship.craft.water_inside / 1000.0);
+            let aloft: String = ship.rigging.amiss().iter().map(|a| format!(", {a}")).collect();
+            let text = format!("The {} reports: {:.0} t of water in her, {guns} guns dismounted{aloft}; {fit} fit, {hurt_men} hurt, {dead} dead.", ship.name, ship.craft.water_inside / 1000.0);
             ship.notes.push(Note { text, urgent: h.from == 0 });
             ship.orders.signal = Some(Request { number: signals::damage_reply(state), to: Addressee::Ship(h.from), reply: true });
         }

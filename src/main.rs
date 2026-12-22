@@ -4,13 +4,14 @@
 //!     cargo run --release -- --scenario action --ticks 600 --snapshot out.html
 //!     cargo run --release -- --scenario action --bench 600
 //!
-//! Scenarios: action, frigates, odds, squadron, line, fog, free (a brig; --class <key> for another).
+//! Scenarios: action, frigates, odds, squadron, line, fog, squall, free (a brig; --class <key> for another).
 //! `--signal <n>` makes signal number n to the squadron as the bench begins (`--panel signals` shows it).
-//! `--demo <combat|boarding|line|crew|squadron|glass|fog>` starts a demo (`broadside::demo`); with
+//! `--demo <combat|boarding|line|crew|squadron|glass|fog|squall>` starts a demo (`broadside::demo`); with
 //! `--bench` or `--snapshot` it runs that demo headless. `--steady-wind` holds the wind as the
 //! scenario set it (the old constant wind), to compare a run with and without the weather;
 //! `--strip <secs>` prints the status strip's conning and weather rows every so many game seconds
-//! of a bench. `--fog` lays a fog bank a few cables to windward of you in any scenario.
+//! of a bench. `--fog` lays a fog bank a few cables to windward of you in any scenario, `--squall` a
+//! squall that blows a gale a mile and a half to windward, and `--sail <0..1>` orders your sail.
 
 
 use broadside::game::{Game as World_, Scenario, SECS};
@@ -57,7 +58,7 @@ struct App {
 
 fn main_menu() -> Menu {
     Menu::new(vec![
-        ("Demos: start here".into(), "Combat, boarding, a 74's lower gundeck, the ship and her people, a squadron by signal, the glass, fog: each set up so something happens at once, and the log says what to look at.".into()),
+        ("Demos: start here".into(), "Combat, boarding, a 74's lower gundeck, the ship and her people, a squadron by signal, the glass, fog, a squall: each set up so something happens at once, and the log says what to look at.".into()),
         ("Single action: brig against brig".into(), "Two 14-gun brigs off an island, a fresh breeze from the southward that will not stay there. Beat to quarters, close her, and fight her guns with yours.".into()),
         ("Frigate duel".into(), "Two 38-gun frigates, 284 men apiece: the classic single-ship action of the age.".into()),
         ("Against the odds".into(), "Your 18-gun sloop against a brig and a cutter that mean to take you between them.".into()),
@@ -118,6 +119,7 @@ impl App {
                 Key::Char('+') | Key::Char('=') => gl.zoom(true),
                 Key::Char('-') => gl.zoom(false),
                 Key::Char('f') => gl.ahead(),
+                Key::Char('W') => gl.to_windward(g),
                 Key::Tab => match gl.next(g) {
                     Some(i) => {
                         let line = glass::report_one(g, i, gl.power()).unwrap_or_default();
@@ -280,11 +282,14 @@ impl App {
             Key::Char('m') => {
                 ui.mode = Mode::Walk;
             }
-            Key::Char('t') | Key::Char('T') => {
+            Key::Char('t') | Key::Char('T') | Key::Char('W') => {
                 // Taking up the glass puts you down out of walk mode: the arrows are the glass's.
                 ui.mode = Mode::Glass;
                 let gl = &ui.glass;
-                ui.glass = Glass { rel: gl.rel, pitch: gl.pitch, hold: gl.hold, ..Glass::new(k.key == Key::Char('t')) };
+                ui.glass = Glass { rel: gl.rel, pitch: gl.pitch, hold: gl.hold, ..Glass::new(k.key != Key::Char('T')) };
+                if k.key == Key::Char('W') {
+                    ui.glass.to_windward(g);
+                }
                 for line in glass::report(g, &ui.glass) {
                     g.say(line, Rgb(236, 222, 180));
                 }
@@ -420,6 +425,7 @@ fn scenario_from(s: &str, class: Option<&str>) -> Scenario {
         "squadron" => Scenario::Squadron,
         "line" => Scenario::TheLine,
         "fog" => Scenario::Fog,
+        "squall" => Scenario::Squall,
         "free" => {
             let classes = data::load_all();
             let i = class.and_then(|k| classes.iter().position(|c| c.key == k)).unwrap_or(2);
@@ -433,6 +439,22 @@ fn scenario_from(s: &str, class: Option<&str>) -> Scenario {
 fn fog_to_windward(g: &mut World_) {
     let you = (g.ships[0].craft.x, g.ships[0].craft.y);
     g.lay_fog(you, 550.0, 900.0, 350.0, 30.0, 90.0);
+}
+
+/// `--steady-wind`: the old constant wind, to compare a run with and without the weather. A squall the
+/// scenario laid is still there; no other will come.
+fn steady_wind(g: &mut World_) {
+    let laid = std::mem::take(&mut g.weather.squalls.all);
+    g.weather = weather::Weather::steady(g.wind, g.time);
+    for s in laid {
+        g.weather.squalls.lay(s);
+    }
+}
+
+/// `--squall`: one that blows a gale, two miles long, its front a mile and a half to windward of you.
+fn squall_to_windward(g: &mut World_) {
+    let you = (g.ships[0].craft.x, g.ships[0].craft.y);
+    g.lay_squall(you, 2700.0, 1800.0, 2000.0, 20.0);
 }
 
 fn main() -> io::Result<()> {
@@ -462,11 +484,16 @@ fn main() -> io::Result<()> {
             g.captains[0] = Some(ai::Captain::from(&g.ships[0].people[0]));
         }
         if flag("--steady-wind") {
-            // The old constant wind, to compare a run with and without the weather.
-            g.weather = weather::Weather::steady(g.wind, g.time);
+            steady_wind(&mut g);
         }
         if flag("--fog") {
             fog_to_windward(&mut g);
+        }
+        if flag("--squall") {
+            squall_to_windward(&mut g);
+        }
+        if let Some(sail) = arg("--sail").and_then(|s| s.parse::<f32>().ok()) {
+            g.ships[0].orders.sail = sail.clamp(0.0, 1.0);
         }
         if flag("--alongside") {
             // Set the first two ships rail to rail, closing slowly, so they foul (for watching boarding headless).
@@ -559,10 +586,16 @@ fn main() -> io::Result<()> {
             g.captains[0] = Some(ai::Captain::from(&g.ships[0].people[0]));
         }
         if flag("--steady-wind") {
-            g.weather = weather::Weather::steady(g.wind, g.time);
+            steady_wind(&mut g);
         }
         if flag("--fog") {
             fog_to_windward(&mut g);
+        }
+        if flag("--squall") {
+            squall_to_windward(&mut g);
+        }
+        if let Some(sail) = arg("--sail").and_then(|s| s.parse::<f32>().ok()) {
+            g.ships[0].orders.sail = sail.clamp(0.0, 1.0);
         }
         if let Some(number) = arg("--signal").and_then(|s| s.parse::<u8>().ok()) {
             g.ships[0].orders.signal = Some(Request { number, to: Addressee::Squadron, reply: false });
@@ -588,17 +621,23 @@ fn main() -> io::Result<()> {
         if flag("--walk") {
             ui.mode = Mode::Walk;
         }
+        if flag("--deck") {
+            // The glass put down (the glass and squall demos begin with it up).
+            ui.mode = Mode::Command;
+        }
         let t = Instant::now();
         for _ in 0..ticks {
             g.tick();
         }
         let per = t.elapsed().as_secs_f64() * 1000.0 / ticks.max(1) as f64;
-        // --glass / --eye look out: along --rel degrees off her head, or held on --hold <ship> (default the first stranger).
+        // --glass / --eye look out: along --rel degrees off her head, to --windward, or held on --hold <ship> (default the first stranger).
         if flag("--glass") || flag("--eye") {
             ui.mode = Mode::Glass;
             ui.glass = Glass::new(flag("--glass"));
             if let Some(r) = arg("--rel").and_then(|s| s.parse::<f32>().ok()) {
                 ui.glass.rel = r.to_radians();
+            } else if flag("--windward") {
+                ui.glass.to_windward(&g);
             } else if g.ships.len() > 1 {
                 ui.glass.hold = Some(arg("--hold").and_then(|s| s.parse().ok()).unwrap_or(1).min(g.ships.len() - 1));
             }

@@ -1,5 +1,5 @@
-//! The weather over the sea: the wind (ENV-01, ENV-08). The fog that comes down
-//! it is in `fog` (ENV-22); squalls are to come (ENV-04).
+//! The weather over the sea: the wind (ENV-01, ENV-08), and the squalls that come
+//! down it (ENV-04, in `squall`). The fog that comes down it is in `fog` (ENV-22).
 //!
 //! The wind is no longer a constant vector. It is a function of the game's seed
 //! and the time (the same seed gives the same wind at the same minute, so tests
@@ -20,9 +20,12 @@
 //!   different winds and a puff to windward comes down on you; a puff comes in a
 //!   little veered and a lull a little backed, as they do.
 //!
+//! Over all of them comes a **squall** now and then ([`Weather::squalls`]), with a
+//! wind of its own.
+//!
 //! [`Game::wind`](crate::game::Game::wind) is the general wind (drift and shifts,
-//! no puffs): the sea is raised by it, shot flies in it and captains plan by it.
-//! Each ship sails on the wind where she is ([`Weather::at`], puffs and all), and
+//! no puffs or squalls): the sea is raised by it, shot flies in it and captains plan
+//! by it. Each ship sails on the wind where she is ([`Weather::at`], puffs, squalls and all), and
 //! powder smoke drifts on the wind where it hangs. The status strip and the log
 //! say what it is doing, in the officer of the watch's words.
 //!
@@ -33,11 +36,12 @@
 //! one scene (a ship's deck, for her smoke), which `Craft::step` sets from the
 //! wind she feels. Nothing here is naval but the words: a wind as a function of
 //! seed, time and place belongs in Tachyon (noted in `docs/STATUS.md`). Not yet:
-//! a wind that differs from region to region (ENV-02), squalls (ENV-04), wind
-//! shadow (ENV-05), the land and sea breezes (ENV-06).
+//! a wind that differs from region to region (ENV-02), wind shadow (ENV-05), the
+//! land and sea breezes (ENV-06).
 
 use crate::screen::{beaufort, points};
 use crate::ship::wrap;
+use crate::squall::Squalls;
 use std::f32::consts::TAU;
 use tachyon::noise::value2;
 use tachyon::prelude::Rgb;
@@ -184,6 +188,8 @@ pub struct Weather {
     pub wind: (f32, f32),
     pub from: f32,
     pub speed: f32,
+    /// The squalls over the scene, whose wind is part of the wind at a place (ENV-04).
+    pub squalls: Squalls,
     /// How far the pattern of puffs has been carried downwind since the start (m).
     drift: (f32, f32),
     /// The force the officer of the watch last gave for it, and when.
@@ -193,17 +199,19 @@ pub struct Weather {
 
 impl Weather {
     /// The weather for a game of `seed`, beginning at `t0` (game seconds) with `wind` (m/s, the
-    /// way it blows), which drifts, gusts and comes round from then on.
+    /// way it blows), which drifts, gusts and comes round from then on, and brings squalls.
     pub fn new(seed: u64, wind: (f32, f32), t0: f64) -> Weather {
         let mut w = Weather::steady(wind, t0);
         w.steady = false;
+        w.squalls = Squalls::new(seed, t0);
         w.seed = hash3(seed as i32, (seed >> 32) as i32, 0x57EA, 0xB10D_5EED);
         w.rng = Rng::new(seed ^ 0x5EA5_0FA1_D50B_1E00);
         w.plan(t0 + PLAN_AHEAD);
         w
     }
 
-    /// A wind that never changes, as the game had before (ENV-01 left as it was).
+    /// A wind that never changes, as the game had before (ENV-01 left as it was), with no squalls
+    /// but what is laid.
     pub fn steady(wind: (f32, f32), t0: f64) -> Weather {
         let (from, speed) = (from_of(wind), wind.0.hypot(wind.1));
         Weather {
@@ -218,6 +226,7 @@ impl Weather {
             wind,
             from,
             speed,
+            squalls: Squalls::none(),
             drift: (0.0, 0.0),
             told_force: force(speed),
             told_at: t0,
@@ -290,8 +299,9 @@ impl Weather {
     }
 
     /// Move the weather on to time `t`, `dt` seconds after the last step: the general wind then,
-    /// and the puffs carried downwind on it.
+    /// the puffs carried downwind on it, and the squalls as they travel.
     pub fn step(&mut self, t: f64, dt: f32) {
+        self.squalls.step(dt);
         if self.steady {
             self.now = t;
             return;
@@ -321,13 +331,21 @@ impl Weather {
         (a + (b - a) * f) * 2.0 - 1.0
     }
 
-    /// The wind at a place now (m/s, the way it blows): the general wind with the puff or lull there.
+    /// In unsettled air a squall gathers now and then to windward of `you` (ENV-04).
+    pub fn brew(&mut self, you: (f32, f32)) {
+        self.squalls.brew(self.now, self.wind, you);
+    }
+
+    /// The wind at a place now (m/s, the way it blows): the general wind with the puff or lull there,
+    /// and the squall over it if there is one.
     pub fn at(&self, x: f32, y: f32) -> (f32, f32) {
-        if self.steady {
-            return self.wind;
-        }
-        let p = self.puff(x, y);
-        vector(self.from + p * PUFF_VEER.to_radians(), self.speed * (1.0 + p * PUFF))
+        let air = if self.steady {
+            self.wind
+        } else {
+            let p = self.puff(x, y);
+            vector(self.from + p * PUFF_VEER.to_radians(), self.speed * (1.0 + p * PUFF))
+        };
+        self.squalls.wind(air, x, y)
     }
 
     /// How the general wind has changed over the last few minutes ([`TREND`]): how far it has come

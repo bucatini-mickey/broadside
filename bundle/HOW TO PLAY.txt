@@ -15,10 +15,12 @@ THE SCREEN
           PgUp/PgDn show the other levels (gundecks, orlop, hold).
   Right:  the CHART (north up), then the status strip: time, heading, speed and the
           wind on her; the weather ("wind S by W, force 5, veering; a puff", "a fog
-          bank NNW, about 450 m"); her orders and sail. Then one of six panels:
+          bank NNW, about 450 m", "a squall SSW, about 1.5 miles, here in 4 min");
+          her orders and sail. Then one of six panels:
           1 LOG, 2 CREW, 3 ORDERS, 4 SIGNALS, 5 SHIP, 6 KEYS.
-          The chart shows what your lookouts see: fog is grey, and a ? is where a
-          ship was last seen before she was lost to sight.
+          The chart shows what your lookouts see: fog is grey, a squall is dark with
+          rain in it and white water (^) along its front, and a ? is where a ship was
+          last seen before she was lost to sight.
   Glyphs: @ you; & officers; g gun captains; t topmen; x marines;
           b bosun's and carpenter's mates; , boys; o the rest.
 
@@ -35,6 +37,7 @@ YOU GIVE ORDERS; YOUR PEOPLE CARRY THEM OUT
 LOOKING
   t / T       take up the glass / look by eye. Arrows sweep and tilt, + - the field,
               Tab holds the next ship, f dead ahead, Esc puts it down
+  W           take the glass to windward: is there weather coming?
   l           look at anything aboard (a cursor; PgUp/PgDn change level)
   m           walk mode: be the captain on deck; < > climb ladders
   + -         zoom the chart
@@ -86,8 +89,20 @@ THE DEMOS: what to look at
       away in the fog (D five times) and she comes out of it a good way off.
       Try t and the arrows to look at the bank through the glass. It has gone by
       in about five minutes (. for faster time).
+  8 A squall
+      You are chasing a brig, both of you under all plain sail, and a squall is coming
+      down the wind on you: it opens looking at it by eye, a dark cloud with rain under
+      it. t takes the glass to it and tells how hard it blows in there and what sail
+      she will bear. It strikes in about four minutes (the strip counts it down).
+      Take in sail before that (s three times, to topsails) and she stands up to it.
+      Hold on, as the brig does, and see what carries away: the log tells it, the
+      strip says OVER-PRESSED, ORDERS (3) lists what is amiss aloft, and the sea comes
+      aboard. When it has gone by, look at the brig (Tab in the glass): she has lost
+      her main topmast. Esc, make sail again (w three times), steer for her (a, d),
+      and you are up with her in a few minutes; then b, n and f to fight her.
 
 NOT IN THIS BUILD
-  Squalls and rain (the wind drifts, gusts and comes round and fog comes down it,
-  but nobody reefs), the parallax view, meals and grog, morale, the surgeon,
-  tacking as an evolution, a campaign. See STATUS.md.
+  Reefing, a jury rig for a lost topmast, shot in the rigging, the parallax view,
+  meals and grog, morale, the surgeon, tacking as an evolution, a campaign. And the
+  pumps: on a long sail (over 20 minutes on the ship's clock) a cutter, a sloop or
+  a frigate slowly fills with water and goes down. See STATUS.md.

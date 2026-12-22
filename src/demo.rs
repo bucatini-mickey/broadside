@@ -32,9 +32,11 @@ pub enum Demo {
     Glass,
     /// A bank comes down the wind on your sloop, the brig in company and the frigate that wants you both.
     Fog,
+    /// Your sloop chases a brig under all plain sail, and a squall comes down on the two of you.
+    Squall,
 }
 
-pub const DEMOS: [Demo; 7] = [Demo::Combat, Demo::Boarding, Demo::Line, Demo::Crew, Demo::Squadron, Demo::Glass, Demo::Fog];
+pub const DEMOS: [Demo; 8] = [Demo::Combat, Demo::Boarding, Demo::Line, Demo::Crew, Demo::Squadron, Demo::Glass, Demo::Fog, Demo::Squall];
 
 impl Demo {
     /// The word for it on the command line (`--demo combat`).
@@ -47,6 +49,7 @@ impl Demo {
             Demo::Squadron => "squadron",
             Demo::Glass => "glass",
             Demo::Fog => "fog",
+            Demo::Squall => "squall",
         }
     }
 
@@ -63,6 +66,7 @@ impl Demo {
             Demo::Squadron => "Commanding a squadron",
             Demo::Glass => "The glass",
             Demo::Fog => "Fog",
+            Demo::Squall => "A squall",
         }
     }
 
@@ -75,6 +79,7 @@ impl Demo {
             Demo::Squadron => "Your sloop and two brigs against two brigs. The SIGNALS panel is open: make No. 2 (form line), then No. 1 (engage).",
             Demo::Glass => "Your sloop sights a brig and a cutter. The glass is up and held on the brig: Tab for the next ship, arrows to sweep, Esc to put it down.",
             Demo::Fog => "A fog bank rolls down on your sloop. It has just taken the brig in company, who cannot read your signal; a frigate is coming down on you, and loses you in it.",
+            Demo::Squall => "Your sloop chases a brig, both under all plain sail, and a squall is coming down the wind on you. Take in sail in time, or hold on as she does and see what carries away.",
         }
     }
 
@@ -122,6 +127,12 @@ impl Demo {
                 "Look at: in a minute or two it closes round you, and the frigate loses you too: guns fall quiet, and she steers for where you should be.",
                 "Try: once it hides you, turn away (D five times, to SW by W): hold on and she finds you close aboard. t looks at the bank through the glass.",
             ],
+            Demo::Squall => &[
+                "DEMO. You are chasing a brig, both under all plain sail. You are looking to windward by eye: that dark cloud, with rain under it, is a squall.",
+                "Look at: t takes the glass to it: the white water at its foot tells how hard it blows in there. The strip says when it will be here. Esc puts the glass down.",
+                "Try: take in sail before it strikes (s three times, to topsails) and she stands up to it. Or hold on, as the brig does, and see what carries away.",
+                "Look at: when it has gone by, the brig ahead (Tab in the glass): her captain held on. Make sail again (w three times), steer for her (a, d), and you will come up with her.",
+            ],
         }
     }
 }
@@ -155,6 +166,7 @@ pub fn setup(d: Demo, seed: u64) -> (Game, Ui) {
         Demo::Squadron => Game::new(Scenario::Squadron, seed),
         Demo::Glass => Game::new(Scenario::Odds, seed),
         Demo::Fog => Game::new(Scenario::Fog, seed),
+        Demo::Squall => Game::new(Scenario::Squall, seed),
     };
     let mut ui = Ui::new(&g);
     match d {
@@ -217,6 +229,20 @@ pub fn setup(d: Demo, seed: u64) -> (Game, Ui) {
             g.ships[0].orders.signal = Some(Request { number: 7, to: Addressee::Ship(1), reply: false });
             // The whole of the bank is to be seen on the chart.
             ui.mpc = 75.0;
+        }
+        Demo::Squall => {
+            // Your lookouts have just called it; you look that way by eye.
+            for _ in 0..360 {
+                if g.ships[0].coming.is_some() {
+                    break;
+                }
+                g.tick();
+            }
+            ui.mode = Mode::Glass;
+            ui.glass = Glass::new(false);
+            ui.glass.to_windward(&g);
+            // The chart has the brig, and the squall a couple of minutes before it strikes.
+            ui.mpc = 140.0;
         }
         Demo::Glass => {
             ui.mode = Mode::Glass;

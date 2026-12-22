@@ -19,13 +19,16 @@ use crate::fall::{self, Prediction};
 use crate::fog;
 use crate::game::Game;
 use crate::glass::{self, Glass};
+use crate::rigging;
 use crate::ship::{wrap, Fire, Ship};
 use crate::signals::{self, Addressee, Request};
+use crate::squall::{self, Squall, Told};
 use crate::weather;
 use std::f32::consts::{PI, TAU};
 use tachyon::ballistics::{Placement, V3};
 use tachyon::craft;
 use tachyon::prelude::*;
+use tachyon::rng::hash3;
 use tachyon::sea::screen_axes;
 use tachyon::ui::{self, keybar, panel, tabs, Log, Table, Theme};
 
@@ -212,7 +215,8 @@ pub fn wind_on(heading: f32, wind: (f32, f32)) -> String {
     }
 }
 
-fn sail_words(s: f32) -> &'static str {
+/// How much of her canvas is set, in words.
+pub fn sail_words(s: f32) -> &'static str {
     match s {
         s if s < 0.05 => "furled",
         s if s < 0.4 => "topsails",
@@ -292,7 +296,37 @@ fn draw_ship_pane(f: &mut Frame, g: &Game, ui: &mut Ui, r: Rect) {
     let others: Vec<&tachyon::craft::Craft> = g.ships[1..].iter().filter(|s| g.in_sight(s.id)).map(|s| &s.craft).collect();
     craft::draw(f, inner, &mut ui.view, &you.craft, &g.sea, &others);
     effects_on_ship(f, g, inner, &ui.view, &you.craft.placement());
+    squall_on_ship(f, g, inner, &ui.view);
     fog_on_ship(f, g, inner, &ui.view, &you.craft.placement());
+}
+
+/// A squall on her (ENV-04): the sea white with the wind, and rain falling on it and on her decks. No
+/// man, gun or plank of her is ever painted over.
+fn squall_on_ship(f: &mut Frame, g: &Game, area: Rect, view: &MapView) {
+    let you = g.you();
+    let (x, y) = (you.craft.x, you.craft.y);
+    let (gust, rain) = (g.weather.squalls.gust(x, y), g.weather.squalls.rains(x, y));
+    if gust < 0.1 && rain < 0.1 {
+        return;
+    }
+    let (cols, rows) = view.cells_for(area);
+    let (x0, y0) = (view.center.x - cols / 2, view.center.y - rows / 2);
+    let wide = if view.wide { 2 } else { 1 };
+    let dim = 0.3 + 0.7 * glass::daylight(g.time);
+    let tick = (2.0 * g.time) as i32;
+    for sy in 0..rows {
+        for sx in 0..cols * wide {
+            let (px, py) = (area.x + sx, area.y + sy);
+            let c = f.get(px, py);
+            let own = you.craft.in_footprint(x0 + sx / wide, y0 + sy);
+            let chance = |salt: i32| (hash3(sx, sy, salt, 0x5C0A) & 0xFFFF) as f32 / 65535.0;
+            if chance(tick) < 0.06 * rain && (open_water(c.ch) || own && matches!(c.ch, '.' | ',')) {
+                f.set(px, py, Cell::new(if (sx + sy) % 2 == 0 { '\'' } else { ',' }, Rgb(160, 180, 206).scale(dim), c.bg));
+            } else if !own && open_water(c.ch) && chance(tick / 3 + 7) < 0.3 * gust {
+                f.set(px, py, Cell::new(if (sx + 2 * sy) % 3 == 0 { '*' } else { '~' }, glass::WHITE_WATER.scale(dim), c.bg));
+            }
+        }
+    }
 }
 
 /// Fog round her (ENV-22): the sea and whatever is on it fade into it with their distance from the
@@ -433,6 +467,40 @@ fn fog_on_chart(f: &mut Frame, g: &Game, area: Rect, cx: f32, cy: f32, mpc: f32)
     }
 }
 
+/// The squalls on the chart (ENV-04), once your lookouts have called them: the sea dark under them, the
+/// rain in strokes, and a line of white water where the wind strikes.
+fn squalls_on_chart(f: &mut Frame, g: &Game, area: Rect, cx: f32, cy: f32, mpc: f32) {
+    let called: Vec<&Squall> = g.weather.squalls.all.iter().filter(|s| s.told >= Told::Sighted).collect();
+    if called.is_empty() {
+        return;
+    }
+    let dim = 0.3 + 0.7 * glass::daylight(g.time);
+    let cols = area.w / 2;
+    let (right, down) = screen_axes(0.0);
+    let fall = (g.time / 2.0) as i32;
+    for sy in 0..area.h {
+        for sx in 0..cols {
+            let (dx, dy) = ((sx - cols / 2) as f32 * mpc, (sy - area.h / 2) as f32 * mpc);
+            let (x, y) = (cx + right.0 * dx + down.0 * dy, cy + right.1 * dx + down.1 * dy);
+            let Some((cover, behind)) = called.iter().map(|s| (s.cover(x, y), s.place(x, y).0)).max_by(|a, b| a.0.total_cmp(&b.0)).filter(|c| c.0 > 0.2) else { continue };
+            for k in 0..2 {
+                let (px, py) = (area.x + sx * 2 + k, area.y + sy);
+                let c = f.get(px, py);
+                let bg = if cover > 0.5 { glass::RAIN } else { Rgb(38, 44, 58) }.scale(dim);
+                let cell = if !open_water(c.ch) {
+                    Cell::new(c.ch, c.fg, bg)
+                } else if behind < mpc.max(80.0) {
+                    Cell::new('^', glass::WHITE_WATER.scale(dim), bg)
+                } else {
+                    let h = hash3(sx * 2 + k, sy, fall, 0x5C0A) & 0xFF;
+                    Cell::new(if h < 40 { '\'' } else if h < 80 { ',' } else { ' ' }, Rgb(150, 160, 176).scale(dim), bg)
+                };
+                f.set(px, py, cell);
+            }
+        }
+    }
+}
+
 fn draw_chart(f: &mut Frame, g: &Game, ui: &Ui, area: Rect) {
     let you = g.you();
     // The ships in sight as they are; one lost to sight is a `?` where she was last seen (SGT-02, UI-03).
@@ -445,6 +513,7 @@ fn draw_chart(f: &mut Frame, g: &Game, ui: &Ui, area: Rect) {
         _ => (you.craft.x, you.craft.y),
     };
     craft::draw_chart(f, area, &g.sea, &refs, cx, cy, ui.mpc, 0.0, true);
+    squalls_on_chart(f, g, area, cx, cy, ui.mpc);
     if !g.fog.murks.is_empty() {
         fog_on_chart(f, g, area, cx, cy, ui.mpc);
     }
@@ -513,9 +582,8 @@ fn draw_chart(f: &mut Frame, g: &Game, ui: &Ui, area: Rect) {
         let reach = ui.mpc * area.w as f32 / 2.0;
         glass::chart_field(g, &ui.glass, reach, |x, y, ch| put(x, y, ch, Rgb(250, 232, 170)));
     }
-    // Smoke, flashes, splashes and shot, as far as they can be seen through the fog.
-    let clear = g.fog.murks.is_empty();
-    let shows = |at: V3| clear || glass::shows_through(g, 0, at);
+    // Smoke, flashes, splashes and shot, as far as they can be seen through fog and rain.
+    let shows = |at: V3| glass::shows_through(g, 0, at);
     for (m, _) in g.smoke.iter().filter(|(m, _)| shows([m.x, m.y, 5.0])) {
         put(m.x, m.y, ':', Rgb(200, 200, 190));
     }
@@ -599,31 +667,49 @@ fn since(g: &Game, i: usize) -> String {
 pub const STRIP_ROWS: i32 = 3;
 
 /// The weather row of the status strip: the wind as the officer of the watch has it, what it is
-/// doing, and the puff or lull on her now: "wind S by W, force 5, veering; a puff" (ENV-01, ENV-08);
-/// and the fog, when there is any about: "wind N by W, force 3; in the fog, we see about 90 m" (ENV-22).
+/// doing, and the puff or lull on her now: "wind S by W, force 5, veering; a puff" (ENV-01, ENV-08).
+/// Before it, a squall your lookouts have called, and when it will strike: "a squall SSW, about 1.5
+/// miles, here in 4 min; wind S by W, force 5" (ENV-04); and in its place, while the squall is on her,
+/// that one's wind and rain: "a squall on us, SW by S, force 8; rain, we see about 6 cables". After it
+/// the fog, when there is any about: "wind N by W, force 3; in the fog, we see about 90 m" (ENV-22).
 pub fn weather_line(g: &Game) -> String {
-    let (x, y) = (g.you().craft.x, g.you().craft.y);
-    let wind = g.weather.words(g.weather.at(x, y));
-    match g.fog.words(x, y) {
-        Some(fog) => format!("{wind}; {fog}"),
-        None => wind,
-    }
+    let c = &g.you().craft;
+    let squalls = &g.weather.squalls;
+    let here = g.weather.at(c.x, c.y);
+    let (squall, wind) = if squalls.gust(c.x, c.y) > 0.1 {
+        (None, format!("a squall on us, {}, force {}", points(weather::from_of(here)), weather::force(here.0.hypot(here.1))))
+    } else {
+        (squalls.words((c.x, c.y), (c.vx, c.vy)), g.weather.words(here))
+    };
+    let row: Vec<String> = [squall, Some(wind), rain_words(g), g.fog.words(c.x, c.y)].into_iter().flatten().collect();
+    row.join("; ")
+}
+
+/// "rain, we see about 6 cables", when it is raining on her.
+fn rain_words(g: &Game) -> Option<String> {
+    let (you, squalls) = (g.you(), &g.weather.squalls);
+    (squalls.rains(you.craft.x, you.craft.y) > 0.15).then(|| {
+        let sees = fog::all_round(&squalls.rain, g.fog.visibility(), glass::above_sea(glass::deck_eye(you), g.sea.tide()));
+        format!("rain, we see {}", squall::how_far(sees))
+    })
 }
 
 /// The conning row of the status strip: the time, her heading in points, her speed, and the wind
-/// she feels (puffs and all) in Beaufort's words and relative to her: "10:19  SE by E 121  1.4 kn
-/// fresh breeze on the starboard beam".
+/// at her (puffs, squalls and all) in Beaufort's words and relative to her: "10:19  SE by E 121  1.4 kn
+/// fresh breeze on the starboard beam"; and "OVER-PRESSED" while she has more sail set than she
+/// can carry in it (SAIL-12).
 pub fn conning_line(g: &Game) -> String {
     let you = g.you();
     let here = g.weather.at(you.craft.x, you.craft.y);
     format!(
-        "{}  {} {:03.0}  {:.1} kn  {} {}",
+        "{}  {} {:03.0}  {:.1} kn  {} {}{}",
         weather::clock(g.time),
         points(you.craft.heading),
         you.craft.heading.rem_euclid(TAU).to_degrees(),
         you.craft.speed() * 1.944,
         beaufort(here.0.hypot(here.1)),
-        wind_on(you.craft.heading, here)
+        wind_on(you.craft.heading, here),
+        if you.press > rigging::PRESSED { "  OVER-PRESSED" } else { "" }
     )
 }
 
@@ -632,7 +718,7 @@ fn draw_strip(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
     f.fill(r, Cell::new(' ', t.text, Rgb(20, 24, 32)));
     let bg = Rgb(20, 24, 32);
     f.text_clip(r.x, r.y, r.w, &format!(" {}", conning_line(g)), t.title, bg);
-    f.text_clip(r.x, r.y + 1, r.w, &format!(" {}", weather_line(g)), weather::SKY, bg);
+    f.text_clip(r.x, r.y + 1, r.w, &format!(" {}", weather_line(g)), if you.coming.is_some() { t.warn } else { weather::SKY }, bg);
     let course = you.orders.course.map(|c| format!("course {} {:03.0}", points(c), c.rem_euclid(TAU).to_degrees())).unwrap_or("helm lashed".into());
     let q = if you.orders.quarters { "AT QUARTERS" } else { "stood down" };
     let fire = match you.orders.fire {
@@ -785,7 +871,12 @@ fn draw_orders(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
     let mut lines: Vec<(String, Rgb)> = Vec::new();
     let course = you.orders.course.map(|c| format!("{} ({:03.0})", points(c), c.rem_euclid(TAU).to_degrees())).unwrap_or("none - the helm is lashed".into());
     lines.push((format!("Course: {course}; steering {}", points(you.craft.heading)), t.text));
-    lines.push((format!("Sail: {} ordered, {:.0}% set", sail_words(you.orders.sail), you.set * 100.0), t.text));
+    let pressed = if you.press > rigging::PRESSED { format!("; OVER-PRESSED: she will bear {} in this wind", sail_words(rigging::carries(you.felt))) } else { String::new() };
+    lines.push((format!("Sail: {} ordered, {:.0}% set{pressed}", sail_words(you.orders.sail), you.set * 100.0), if pressed.is_empty() { t.text } else { t.bad }));
+    let amiss = you.rigging.amiss();
+    if !amiss.is_empty() {
+        lines.push((format!("Aloft: {}", amiss.join(", ")), t.bad));
+    }
     if you.orders.heave_to {
         lines.push(("Hove to: the foretopsail aback, her head held off the wind.".into(), t.warn));
     }
@@ -814,7 +905,7 @@ fn draw_orders(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
             let b = dx.atan2(-dy);
             let rel = wrap(b - you.craft.heading).to_degrees();
             let side = if rel > 0.0 { "starboard" } else { "larboard" };
-            let hidden = if you.blind { "; the fog hides her from the guns" } else { "" };
+            let hidden = glass::weather_hides(g, 0, s.id).map(|w| format!("; the {w} hides her from the guns")).unwrap_or_default();
             lines.push((format!("Mark: the {}, {} {:.0} m, {:.0} deg on the {side}{hidden}", s.name, points(b), dx.hypot(dy), rel.abs()), t.warn));
         }
         None => lines.push(("Mark: none named (n names one)".into(), t.dim)),
@@ -914,7 +1005,7 @@ fn draw_signals(f: &mut Frame, g: &Game, ui: &Ui, r: Rect) {
             // Those it is made to who cannot make the flags out as things are, and why, if it is the fog (SIG-06).
             let blind: Vec<usize> = consorts(g).into_iter().filter(|&i| fl.request.to.includes(i) && !fl.answered.contains(&i) && glass::look_flag(g, i, 0, signals::READ_POWER).clarity < signals::LEGIBLE).collect();
             if !blind.is_empty() {
-                let why = if blind.iter().all(|&i| glass::fog_between(g, i, 0)) { " for the fog" } else { "" };
+                let why = glass::why_unread(g, &blind, 0);
                 said.push(format!("cannot be made out{why} by {}.", names(&blind)));
             }
             for what in said {
@@ -984,7 +1075,9 @@ fn draw_ship_info(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
     let mut lines: Vec<(String, Rgb)> = Vec::new();
     // The wind and the sea first, so that a long list of ships does not push them off the panel.
     lines.push((wind_report(g), weather::SKY));
-    lines.extend(g.fog.report(g.you().craft.x, g.you().craft.y).into_iter().map(|l| (l, weather::SKY)));
+    let you = g.you();
+    lines.extend(g.weather.squalls.report((you.craft.x, you.craft.y), (you.craft.vx, you.craft.vy), you.ordered_sail()).map(|l| (l, t.warn)));
+    lines.extend(g.fog.report(you.craft.x, you.craft.y).into_iter().map(|l| (l, weather::SKY)));
     let st = g.sea.state();
     let (rising, springs) = g.sea.tide_phase();
     lines.push((format!("Sea {:.1} m, {:.0} s; swell {:.1} m. Tide {:+.1} m and {} ({:.0}% springs).", st.hs, st.tp, st.swell_hs, g.sea.tide(), if rising { "rising" } else { "falling" }, springs * 100.0), t.text));
@@ -1001,6 +1094,10 @@ fn draw_ship_info(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
         };
         lines.push((format!("  {:.1} m x {:.1} m, draught {:.2} m, {} guns; {fit} fit, {hurt} hurt, {dead} dead; {state}", c.length_m, c.beam_m, s.craft.draft(), s.guns.len()), t.text));
         lines.push((format!("  {:.0} t of water in her, {} shot holes, {} guns dismounted; heel {:+.0}", s.craft.water_inside / 1000.0, s.craft.holes.len(), s.guns.iter().filter(|g| g.disabled).count(), s.craft.roll.to_degrees()), t.dim));
+        let amiss = s.rigging.amiss();
+        if !amiss.is_empty() {
+            lines.push((format!("  aloft: {}", amiss.join(", ")), t.warn));
+        }
         if let Some(Some(cap)) = g.captains.get(i) {
             lines.push((format!("  Captain {}: {}", s.captain().name(), cap.describe()), t.dim));
         }
@@ -1028,7 +1125,7 @@ pub const KEYS: [(&str, &str); 30] = [
     ("arrows", "walk (or move the cursor)"),
     ("< >", "climb down / up a ladder"),
     ("l", "look at anything aboard"),
-    ("t T", "take up the glass / look by eye"),
+    ("t T W", "the glass / by eye / the glass to windward"),
     ("arrows", "sweep and tilt the glass"),
     ("Tab f", "hold the next ship / dead ahead"),
     ("PgUp PgDn", "look at another level"),

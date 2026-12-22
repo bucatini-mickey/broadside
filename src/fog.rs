@@ -28,7 +28,8 @@
 //!
 //! Nothing here is naval but the words: a bank as a seeded set of moving murks,
 //! and how much light gets through murks along a line ([`through`]), belong in
-//! Tachyon beside `sight` (noted in `docs/STATUS.md`, not built there). Not yet:
+//! Tachyon beside `sight` (noted in `docs/STATUS.md`, not built there). The rain
+//! under a squall is made of the same discs ([`crate::squall`]). Not yet:
 //! fog that differs from quarter to quarter (it wants the wind field, ENV-02),
 //! the sun burning it off, bells and guns heard in it.
 
@@ -93,15 +94,56 @@ pub fn sigma(visibility: f32) -> f32 {
 /// How much murk the straight line from `a` to `b` passes through (heights above the sea): the
 /// extinction along it, 0 for none, 3.9 for as much as hides a dark hull. A line that goes over a
 /// murk's top is not in it there.
-pub fn depth(murks: &[Murk], a: V3, b: V3) -> f32 {
+pub fn depth<'a>(murks: impl IntoIterator<Item = &'a Murk>, a: V3, b: V3) -> f32 {
     let (dx, dy, dz) = (b[0] - a[0], b[1] - a[1], b[2] - a[2]);
     let len = dx.hypot(dy).max(0.01);
-    murks.iter().filter_map(|m| chord(m, a, (dx / len, dy / len), dz / len, len).map(|(lo, hi)| sigma(m.visibility) * (hi - lo))).sum()
+    murks.into_iter().filter_map(|m| chord(m, a, (dx / len, dy / len), dz / len, len).map(|(lo, hi)| sigma(m.visibility) * (hi - lo))).sum()
 }
 
 /// How much of the light gets through that: 1 all of it, 0 none.
-pub fn through(murks: &[Murk], a: V3, b: V3) -> f32 {
+pub fn through<'a>(murks: impl IntoIterator<Item = &'a Murk>, a: V3, b: V3) -> f32 {
     (-depth(murks, a, b)).exp()
+}
+
+/// How thick the murk is at a place, for drawing it: what it takes from the light a metre. The same
+/// discs that hide, each softened toward its rim so that no rims show (heaped so, and laid as far
+/// apart as a bank's are, they add up level to a few parts in a hundred).
+pub fn thickness(murks: &[Murk], x: f32, y: f32) -> f32 {
+    const SOFT: f32 = 0.7 * APART / DISC;
+    murks
+        .iter()
+        .filter_map(|m| {
+            let soft = SOFT * m.radius;
+            let q = ((m.x - x).powi(2) + (m.y - y).powi(2)) / (soft * soft);
+            (q < 1.0).then(|| 2.0 / (SOFT * SOFT) * (1.0 - q) * sigma(m.visibility))
+        })
+        .sum()
+}
+
+/// How far one sees along a compass bearing from an eye (height above the sea) before a dark hull is
+/// lost, through these murks and air in which one sees `far` metres (m).
+pub fn reach(murks: &[Murk], far: f32, eye: V3, bearing: f32) -> f32 {
+    let dir = (bearing.sin(), -bearing.cos());
+    let hits: Vec<(f32, f32, f32)> = murks.iter().filter_map(|m| chord(m, eye, dir, 0.0, far).map(|(a, b)| (a, b, sigma(m.visibility)))).collect();
+    if hits.is_empty() {
+        return far;
+    }
+    let taken = |d: f32| sigma(far) * d + hits.iter().map(|&(a, b, s)| s * (b.min(d) - a).max(0.0)).sum::<f32>();
+    // It only ever grows with the distance: halve the bracket.
+    let (mut lo, mut hi) = (0.0, far);
+    for _ in 0..24 {
+        let mid = 0.5 * (lo + hi);
+        if taken(mid) < KOSCHMIEDER { lo = mid } else { hi = mid }
+    }
+    hi
+}
+
+/// How far one sees all round from an eye, on the average of eight bearings (their geometric mean).
+pub fn all_round(murks: &[Murk], far: f32, eye: V3) -> f32 {
+    if murks.is_empty() {
+        return far;
+    }
+    ((0..8).map(|k| reach(murks, far, eye, k as f32 * TAU / 8.0).ln()).sum::<f32>() / 8.0).exp()
 }
 
 /// The stretch of a line (metres along it, from and to) that lies inside a murk and under its top:
@@ -158,6 +200,8 @@ pub struct Bank {
     forming: bool,
     /// The officer of the watch has reported it.
     pub told: bool,
+    /// How big its discs are, and how far apart: 1 for fog, more for something coarser (a squall's rain).
+    grain: f32,
     wisps: Vec<Wisp>,
 }
 
@@ -166,18 +210,25 @@ impl Bank {
     /// and `along` metres from its middle to its ends and to its faces, its top `top` metres up, in
     /// whose heart one sees `visibility` metres. The seed draws its ragged edge.
     pub fn new(seed: u32, at: (f32, f32), from: f32, across: f32, along: f32, top: f32, visibility: f32) -> Bank {
+        Bank::of_grain(seed, at, from, across, along, top, visibility, 1.0)
+    }
+
+    /// The same made of discs `grain` times as big, and so of fewer of them.
+    #[allow(clippy::too_many_arguments)]
+    pub fn of_grain(seed: u32, at: (f32, f32), from: f32, across: f32, along: f32, top: f32, visibility: f32, grain: f32) -> Bank {
         // Up the wind, and along its face.
         let (up, side) = ((from.sin(), -from.cos()), (from.cos(), from.sin()));
         let wisp = 0.25 * across.max(along);
         let mut wisps = Vec::new();
-        let row = APART * 0.866;
-        let (rows, cols) = ((1.2 * along / row).ceil() as i32, (1.2 * across / APART).ceil() as i32);
+        let apart = APART * grain;
+        let row = apart * 0.866;
+        let (rows, cols) = ((1.2 * along / row).ceil() as i32, (1.2 * across / apart).ceil() as i32);
         for j in -rows..=rows {
             for i in -cols..=cols {
                 // A lattice with every disc nudged off its place, so that no pattern shows.
                 let h = hash3(i, j, 0x0F06, seed);
                 let nudge = |k: u32| ((h >> k) & 0xFFFF) as f32 / 65535.0 - 0.5;
-                let u = (i as f32 + if j & 1 == 0 { 0.0 } else { 0.5 } + NUDGE * nudge(0)) * APART;
+                let u = (i as f32 + if j & 1 == 0 { 0.0 } else { 0.5 } + NUDGE * nudge(0)) * apart;
                 let v = (j as f32 + NUDGE * nudge(16)) * row;
                 // The legacy bank: an ellipse whose edge wanders in and out, thinning over its outer part.
                 let q = (u / across).hypot(v / along) * (0.8 + 0.4 * value2(seed, u / wisp + 57.0, v / wisp + 91.0));
@@ -188,16 +239,16 @@ impl Bank {
                 }
             }
         }
-        Bank { x: at.0, y: at.1, across, along, from, top, visibility, strength: 1.0, forming: false, told: false, wisps }
+        Bank { x: at.0, y: at.1, across, along, from, top, visibility, strength: 1.0, forming: false, told: false, grain, wisps }
     }
 
     /// The bank as the sight model takes it, added to `out`.
-    fn murks(&self, out: &mut Vec<Murk>) {
+    pub(crate) fn murks(&self, out: &mut Vec<Murk>) {
         for w in &self.wisps {
             let s = sigma(self.visibility) * w.thick * self.strength / LAP;
             // Thinner than mist is not worth looking through.
             if s > sigma(6000.0) {
-                out.push(Murk { x: self.x + w.dx, y: self.y + w.dy, radius: DISC, top: w.top, visibility: KOSCHMIEDER / s });
+                out.push(Murk { x: self.x + w.dx, y: self.y + w.dy, radius: DISC * self.grain, top: w.top, visibility: KOSCHMIEDER / s });
             }
         }
     }
@@ -209,7 +260,7 @@ impl Bank {
             .filter(|w| w.thick > 0.3)
             .map(|w| {
                 let (dx, dy) = (self.x + w.dx - x, self.y + w.dy - y);
-                ((dx.hypot(dy) - DISC).max(0.0), dx.atan2(-dy).rem_euclid(TAU))
+                ((dx.hypot(dy) - DISC * self.grain).max(0.0), dx.atan2(-dy).rem_euclid(TAU))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .unwrap_or((f32::INFINITY, 0.0))
@@ -350,51 +401,21 @@ impl Fog {
         self.banks.push(bank);
     }
 
-    /// How thick the fog is at a place, for drawing it: what it takes from the light a metre. The
-    /// same discs that hide, each softened toward its rim so that no rims show (heaped so, and laid
-    /// as far apart as they are, they add up level to a few parts in a hundred).
+    /// How thick the fog is at a place, for drawing it ([`thickness`]).
     pub fn thickness(&self, x: f32, y: f32) -> f32 {
-        const SOFT: f32 = 0.7 * APART;
-        self.murks
-            .iter()
-            .filter_map(|m| {
-                let q = ((m.x - x).powi(2) + (m.y - y).powi(2)) / (SOFT * SOFT);
-                (q < 1.0).then(|| 2.0 * (m.radius / SOFT).powi(2) * (1.0 - q) * sigma(m.visibility))
-            })
-            .sum()
+        thickness(&self.murks, x, y)
     }
 
     /// How far one sees along a compass bearing from an eye (height above the sea) before a dark
     /// hull is lost, through mist and fog (m).
     pub fn reach(&self, eye: V3, bearing: f32) -> f32 {
-        let far = self.visibility();
-        let dir = (bearing.sin(), -bearing.cos());
-        let hits: Vec<(f32, f32, f32)> = self.murks.iter().filter_map(|m| chord(m, eye, dir, 0.0, far).map(|(a, b)| (a, b, sigma(m.visibility)))).collect();
-        if hits.is_empty() {
-            return far;
-        }
-        let taken = |d: f32| sigma(far) * d + hits.iter().map(|&(a, b, s)| s * (b.min(d) - a).max(0.0)).sum::<f32>();
-        // It only ever grows with the distance: halve the bracket.
-        let (mut lo, mut hi) = (0.0, far);
-        for _ in 0..24 {
-            let mid = 0.5 * (lo + hi);
-            if taken(mid) < KOSCHMIEDER { lo = mid } else { hi = mid }
-        }
-        hi
-    }
-
-    /// How far one sees all round from an eye, on the average of eight bearings (their geometric mean).
-    pub fn all_round(&self, eye: V3) -> f32 {
-        if self.murks.is_empty() {
-            return self.visibility();
-        }
-        ((0..8).map(|k| self.reach(eye, k as f32 * TAU / 8.0).ln()).sum::<f32>() / 8.0).exp()
+        reach(&self.murks, self.visibility(), eye, bearing)
     }
 
     /// Look round from your deck (`dt` seconds after the last look): how far one sees, eased so that
     /// a rift in the fog is not a clearance, and whether she is in it.
     pub fn look_round(&mut self, eye: V3, dt: f32) {
-        let now = self.all_round(eye);
+        let now = all_round(&self.murks, self.visibility(), eye);
         self.sees = (self.sees.ln() + (now.ln() - self.sees.ln()) * (dt / 6.0).min(1.0)).exp();
     }
 

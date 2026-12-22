@@ -112,8 +112,8 @@ pub fn preview(g: &Game) -> Result<Prediction, &'static str> {
     let Some(mark) = g.mark_of(t) else {
         return Err("There is no such ship to lay on.");
     };
-    if glass::fog_hides(g, 0, t) {
-        return Err("The fog hides her: the gun captain has nothing to lay on.");
+    if let Some(what) = glass::weather_hides(g, 0, t) {
+        return Err(if what == "rain" { "The rain hides her: the gun captain has nothing to lay on." } else { "The fog hides her: the gun captain has nothing to lay on." });
     }
     let Some(gun) = you.gun_to_bear(mark) else {
         return Err("No gun that bears is loaded and laid yet.");

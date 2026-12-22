@@ -12,11 +12,17 @@
 //! "a brig, hull up, bearing NNE, about 150 m") and the picture, and the other
 //! eyes aboard: the lookouts who keep the ship's contacts ([`lookout`]), the
 //! signal midshipman ([`look_flag`]) and the gun captain finding his mark
-//! ([`fog_hides`]).
+//! ([`weather_hides`]).
 //!
 //! Fog and smoke have tops (ENV-22): a ship whose hull is in them may show her
 //! upper masts over them ([`look_at`]), and in the picture a bank is a grey wall
 //! with the sky above it.
+//!
+//! **Weather to windward** (SGT-14) is half of what a glass was for. A squall (ENV-04)
+//! stands on the horizon miles off as a dark cloud with rain hanging under it and white
+//! water at its foot. By eye one sees that it is there; the glass tells by the white
+//! water how hard it blows in it, when it will be here and what sail she will bear
+//! ([`squalls_that_way`]), long before her lookouts call it ([`calls_weather_at`]).
 //!
 //! Not simulated yet: raising the glass takes no time; the report is the
 //! captain's own and always honest (a lookout's would depend on the man).
@@ -26,8 +32,12 @@ use crate::fog;
 use crate::game::Game;
 use crate::screen::points;
 use crate::ship::{wrap, Ship};
+use crate::squall::{self, how_far, CLOUD, LEANS};
+use crate::weather;
 use std::f32::consts::{PI, TAU};
+use tachyon::noise::value2;
 use tachyon::prelude::*;
+use tachyon::rng::hash3;
 use tachyon::ballistics::V3;
 use tachyon::sight::{self, Air, Band, Field, Murk, Obstacle, Seen, Target};
 
@@ -79,6 +89,16 @@ impl Glass {
     pub fn zoom(&mut self, narrower: bool) {
         let (lo, hi) = if self.glass { (GLASS_FIELD / 2.0, GLASS_FIELD * 2.0) } else { (EYE_FIELD / 2.0, EYE_FIELD * 1.5) };
         self.field = if narrower { self.field / 1.4 } else { self.field * 1.4 }.clamp(lo, hi);
+    }
+
+    /// To windward and level: at the squall her lookouts have called, if there is one coming, else into
+    /// the eye of the wind (SGT-14).
+    pub fn to_windward(&mut self, g: &Game) {
+        self.hold = None;
+        let c = &g.you().craft;
+        let here = weather::from_of(g.weather.at(c.x, c.y));
+        self.rel = wrap(g.you().coming.filter(|q| q.secs > 0.0).map_or(here, |q| q.middle) - c.heading);
+        self.pitch = 0.0;
     }
 
     /// Dead ahead and level.
@@ -213,10 +233,10 @@ pub fn range_words(m: f32) -> String {
 
 // ------------------------------------------------------------- what is seen
 
-/// Heights of a ship above the water (m): her deck and her trucks.
+/// Heights of a ship above the water (m): her deck and her trucks (the tallest she has left).
 pub fn heights(s: &Ship) -> (f32, f32) {
     let deck = s.layout.deck_z as f32 + 1.0 - s.craft.waterline;
-    (deck.max(0.5), deck + s.class.length_m * 0.45)
+    (deck.max(0.5), deck + s.class.length_m * 0.45 * s.rigging.tallest())
 }
 
 /// Where the captain's eye is: x, y and height above mean sea level.
@@ -259,9 +279,9 @@ fn hulls(g: &Game, from: usize, to: usize) -> Vec<Obstacle> {
     g.ships.iter().enumerate().filter(|(i, _)| *i != from && *i != to).map(|(_, s)| Obstacle { x: s.craft.x, y: s.craft.y, radius: s.class.beam_m / 2.0, top: tide + heights(s).0 }).collect()
 }
 
-/// The air between her and everything: haze and mist, smoke, fog, other hulls.
+/// The air between her and everything: haze and mist, smoke, fog, rain, other hulls.
 pub fn air(g: &Game, except: usize) -> Air {
-    let murk = g.smoke.iter().map(|(m, _)| *m).chain(g.fog.murks.iter().copied()).collect();
+    let murk = g.smoke.iter().map(|(m, _)| m).chain(g.veils()).copied().collect();
     Air { visibility: g.fog.visibility(), light: daylight(g.time), sea_level: g.sea.tide(), waves: g.sea.state().hs, murk, obstacles: hulls(g, 0, except) }
 }
 
@@ -337,8 +357,8 @@ pub fn look_at(g: &Game, eye: (f32, f32, f32), i: usize, air: &Air, power: f32) 
 const NIGHT_EYE: f32 = 0.3;
 
 /// What the lookouts of ship `from` make of ship `to` (SGT-02): the man at the masthead by eye, or
-/// the officers on deck, whichever sees her the better. Haze, mist and fog, land, other hulls, the
-/// curve of the sea and the dark all tell. Powder smoke does not: they mark her flashes and her
+/// the officers on deck, whichever sees her the better. Haze, mist, fog and rain, land, other hulls,
+/// the curve of the sea and the dark all tell. Powder smoke does not: they mark her flashes and her
 /// trucks over it (the glass and the signals do suffer from it).
 pub fn lookout(g: &Game, from: usize, to: usize) -> Option<Kind> {
     let air = Air {
@@ -346,7 +366,7 @@ pub fn lookout(g: &Game, from: usize, to: usize) -> Option<Kind> {
         light: daylight(g.time).max(NIGHT_EYE),
         sea_level: g.sea.tide(),
         waves: g.sea.state().hs,
-        murk: g.fog.murks.clone(),
+        murk: g.veils().copied().collect(),
         obstacles: hulls(g, from, to),
     };
     let s = &g.ships[from];
@@ -357,40 +377,71 @@ pub fn lookout(g: &Game, from: usize, to: usize) -> Option<Kind> {
     classify(&look_at(g, deck_eye(s), to, &air, 1.0).0).filter(|k| *k == Kind::Hull).or(aloft)
 }
 
-/// Does fog hide ship `to` from the guns of ship `from`? A gun captain lays on what he can see of
-/// her from the deck, her hull or her masts over the bank; where he can see nothing he has no mark.
-/// (Fog alone: he fires at the flashes through powder smoke, as he always has here.)
-pub fn fog_hides(g: &Game, from: usize, to: usize) -> bool {
-    if g.fog.murks.is_empty() || from == to {
-        return false;
+/// How far off (m) the lookouts of ship `i` call a squall coming down the wind (ENV-04): a mile or
+/// two by the best eye among them, and at night not until it is close.
+pub fn calls_weather_at(g: &Game, i: usize) -> f32 {
+    let far = (1200.0 + 3000.0 * g.ships[i].best_lookout()) * (0.25 + 0.75 * daylight(g.time));
+    far.min(g.fog.visibility())
+}
+
+/// What in the weather hides ship `to` from the guns of ship `from`, if it does: "fog" or "rain". A
+/// gun captain lays on what he can see of her from the deck, her hull or her masts over a bank; where
+/// he can see nothing he has no mark. (He fires at the flashes through powder smoke, as he always has here.)
+pub fn weather_hides(g: &Game, from: usize, to: usize) -> Option<&'static str> {
+    if from == to || g.veils().next().is_none() {
+        return None;
     }
-    let air = Air { visibility: g.fog.visibility(), light: 1.0, sea_level: g.sea.tide(), waves: 0.0, murk: g.fog.murks.clone(), obstacles: Vec::new() };
-    look_at(g, deck_eye(&g.ships[from]), to, &air, 1.0).0.clarity < 1.0
+    let air = Air { visibility: g.fog.visibility(), light: 1.0, sea_level: g.sea.tide(), waves: 0.0, murk: g.veils().copied().collect(), obstacles: Vec::new() };
+    let e = deck_eye(&g.ships[from]);
+    if look_at(g, e, to, &air, 1.0).0.clarity >= 1.0 {
+        return None;
+    }
+    // Whichever takes the more of the light.
+    let c = &g.ships[to].craft;
+    let (e, there) = (above_sea(e, air.sea_level), [c.x, c.y, 3.0]);
+    let rain = fog::depth(&g.weather.squalls.rain, e, there);
+    Some(if rain > fog::depth(&g.fog.murks, e, there) { "rain" } else { "fog" })
+}
+
+/// Do these murks lie between the mastheads of two ships, thick enough to keep the flags of one from the other?
+fn murky_between(g: &Game, murks: &[Murk], a: usize, b: usize) -> bool {
+    let tide = g.sea.tide();
+    let aloft = |i: usize| above_sea(mast_eye(&g.ships[i], tide), tide);
+    fog::through(murks, aloft(a), aloft(b)) < 0.3
 }
 
 /// Does fog lie between the mastheads of two ships, thick enough to keep the flags of one from the other?
-/// (The reason given when a signal goes unread; smoke or distance may be another.)
 pub fn fog_between(g: &Game, a: usize, b: usize) -> bool {
-    let tide = g.sea.tide();
-    let aloft = |i: usize| above_sea(mast_eye(&g.ships[i], tide), tide);
-    fog::through(&g.fog.murks, aloft(a), aloft(b)) < 0.3
+    murky_between(g, &g.fog.murks, a, b)
 }
 
-/// Can something at a place in the sea space (a flash, a splash) be seen through the fog by ship
-/// `from`, from her masthead or her deck?
+/// The reason to give when none of these ships can read the flags of ship `from`: " for the fog",
+/// " for the rain", or nothing (smoke or distance, or not one reason for them all).
+pub fn why_unread(g: &Game, ships: &[usize], from: usize) -> &'static str {
+    if ships.iter().all(|&k| fog_between(g, k, from)) {
+        " for the fog"
+    } else if ships.iter().all(|&k| murky_between(g, &g.weather.squalls.rain, k, from)) {
+        " for the rain"
+    } else {
+        ""
+    }
+}
+
+/// Can something at a place in the sea space (a flash, a splash) be seen through the fog and the rain
+/// by ship `from`, from her masthead or her deck?
 pub fn shows_through(g: &Game, from: usize, at: V3) -> bool {
-    if g.fog.murks.is_empty() {
+    if g.veils().next().is_none() {
         return true;
     }
     let (s, tide) = (&g.ships[from], g.sea.tide());
     let at = [at[0], at[1], (at[2] - tide).max(1.0)];
-    [mast_eye(s, tide), deck_eye(s)].into_iter().any(|e| fog::depth(&g.fog.murks, above_sea(e, tide), at) < 3.0)
+    [mast_eye(s, tide), deck_eye(s)].into_iter().any(|e| fog::depth(g.veils(), above_sea(e, tide), at) < 3.0)
 }
 
 /// The flags at ship `to`'s masthead as a lookout of ship `from` makes them
 /// out, from his own masthead, through a glass of `power` (SIG-05): a small
 /// bright target a few metres tall at her trucks. Other ships' hulls, powder
-/// smoke and fog across the line (SIG-06), the haze, the curve of the sea and
+/// smoke, fog and rain across the line (SIG-06), the haze, the curve of the sea and
 /// the light all tell, as for any look; a bank lower than the line from masthead
 /// to masthead does not. `clarity` of `signals::LEGIBLE` or more is flags that
 /// can be read.
@@ -460,6 +511,10 @@ pub fn report_one(g: &Game, i: usize, power: f32) -> Option<String> {
             line += "; her colours are struck";
         }
     }
+    let lost: Vec<&str> = s.rigging.fallen().collect();
+    if seen.clarity >= 2.0 && !lost.is_empty() {
+        line += &format!("; her {} gone", lost.join(" and "));
+    }
     let rel = wrap(seen.bearing - g.you().craft.heading);
     line += &format!(" ({})", relative_words(rel));
     Some(line)
@@ -479,12 +534,47 @@ pub fn report(g: &Game, gl: &Glass) -> Vec<String> {
         .collect();
     inside.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut out: Vec<String> = inside.iter().filter_map(|&(_, i)| report_one(g, i, gl.power())).collect();
+    out.extend(squalls_that_way(g, gl));
     out.extend(fog_that_way(g, gl));
     if out.is_empty() { vec!["Nothing to be made out that way.".into()] } else { out }
 }
 
-/// What the glass shows of the weather that way (SGT-14, as far as there is weather to see): fog all
-/// round, or the face of a bank across the middle of the field, how far off and how high.
+/// What the look shows of the squalls that way (SGT-14). By eye: that there is one, how far off, and
+/// whether it is coming. The glass picks out the white water at its foot, and so tells how hard it
+/// blows in it, when it will be here, and what sail she will bear in it. In the thick of one, white
+/// water all round, and how far one sees that way through the rain.
+pub fn squalls_that_way(g: &Game, gl: &Glass) -> Vec<String> {
+    let squalls = &g.weather.squalls;
+    if squalls.all.is_empty() {
+        return Vec::new();
+    }
+    let (b, you) = (gl.bearing(g), g.you());
+    let e = eye(g);
+    let (at, vel) = ((you.craft.x, you.craft.y), (you.craft.vx, you.craft.vy));
+    let sees = |murks: &[Murk]| fog::reach(murks, g.fog.visibility(), above_sea(e, g.sea.tide()), b);
+    let clear = sees(&g.fog.murks);
+    if squalls.gust(at.0, at.1) > 0.1 || squalls.rains(at.0, at.1) > 0.15 {
+        let through = sees(&squalls.rain);
+        return vec![if through < clear.min(6000.0) { format!("Rain: nothing to be made out that way beyond {}.", how_far(through)) } else { "We are in the squall: white water all round.".into() }];
+    }
+    let mut out = Vec::new();
+    for s in squalls.all.iter().filter(|s| s.strength > 0.3) {
+        // The nearest of it anywhere in the field, unless fog or mist hides it.
+        let faces = (0..=8).filter_map(|k| s.along((e.0, e.1), b + gl.field * (k as f32 / 8.0 - 0.5), 0.0));
+        let Some(off) = faces.map(|f| f.0).min_by(f32::total_cmp).filter(|&d| d < clear) else { continue };
+        let coming = s.strikes_in(at, vel);
+        out.push(match coming {
+            _ if s.place(at.0, at.1).0 > 0.0 => format!("A squall that way, {} off, going away from us with its rain.", how_far(off)),
+            _ if !gl.glass => format!("A dark squall that way, {} off, with rain under it{}.", how_far(off), if coming.is_some() { ", coming down on us" } else { "" }),
+            Some(t) => format!("A squall that way, {} off: rain under it, white water at its foot, a {} in it. It is coming down on us, {}: {}.", how_far(off), crate::screen::beaufort(s.blow), squall::when(t), squall::advice(you.ordered_sail(), s.blow)),
+            None => format!("A squall that way, {} off: rain under it, white water at its foot, a {} in it. It will pass clear of us as we go.", how_far(off), crate::screen::beaufort(s.blow)),
+        });
+    }
+    out
+}
+
+/// What the glass shows of the fog that way (SGT-14): fog all round, or the face of a bank across the
+/// middle of the field, how far off and how high.
 pub fn fog_that_way(g: &Game, gl: &Glass) -> Option<String> {
     let e = above_sea(eye(g), g.sea.tide());
     let b = gl.bearing(g);
@@ -512,6 +602,12 @@ const MARK: Rgb = Rgb(250, 232, 170);
 /// Fog by day, wherever it is drawn (the glass, the chart, the ship pane): the legacy grey, a shade
 /// bluer, so that on its way to the engine's fixed palette it passes through no ink but greys.
 pub const FOG: Rgb = Rgb(146, 153, 168);
+/// The rain under a squall, wherever it is drawn: darker than fog; and the white water where its wind
+/// strikes the sea.
+pub const RAIN: Rgb = Rgb(70, 86, 110);
+pub const WHITE_WATER: Rgb = Rgb(222, 226, 232);
+/// How high the wind tears the spray off the sea along the front of a squall (m).
+const SPRAY: f32 = 9.0;
 /// As far as a line of sight need be followed (m).
 const FAR: f32 = 30_000.0;
 
@@ -552,7 +648,9 @@ pub fn draw(f: &mut Frame, g: &Game, gl: &Glass, r: Rect, bg: Rgb) {
         let k = (row * r.w + c) as usize;
         if d <= depth[k] {
             depth[k] = d;
-            f.set(r.x + c, r.y + row, Cell::new(ch, fg, bg));
+            // (Over a cloud she has the cloud behind her.)
+            let behind = f.get(r.x + c, r.y + row).bg;
+            f.set(r.x + c, r.y + row, Cell::new(ch, fg, behind));
         }
     };
     f.fill(Rect::new(r.x, r.y, r.w, r.h), Cell::new(' ', SKY, bg));
@@ -570,6 +668,7 @@ pub fn draw(f: &mut Frame, g: &Game, gl: &Glass, r: Rect, bg: Rgb) {
             put(f, &mut depth, c, row, f32::MAX, ch, hazed(SEA, d, air.visibility, light));
         }
     }
+    squalls(f, g, &fld, r, e, light, &mut depth);
     // The land.
     let far = (sight::horizon(eye_h) + 4000.0).min(15_000.0);
     let bands: Vec<Vec<Band>> = sight::ground_bands(e, &fld, far, air.sea_level, |x, y| g.sea.ground(x, y));
@@ -601,7 +700,7 @@ pub fn draw(f: &mut Frame, g: &Game, gl: &Glass, r: Rect, bg: Rgb) {
         let d = seen.range;
         let faint = seen.clarity < 2.0;
         let shade = |c: Rgb| { let c = hazed(c, d, air.visibility, light); if faint { c.lerp(SKY, 0.5) } else { c } };
-        let (deck, top) = heights(s);
+        let (deck, _) = heights(s);
         let low = seen.hidden_below - air.sea_level;
         let row_at = |h: f32| fld.row(sight::elevation(eye_h, d, h));
         let col_at = |x: f32, y: f32| fld.column((x - e.0).atan2(-(y - e.1)));
@@ -625,10 +724,13 @@ pub fn draw(f: &mut Frame, g: &Game, gl: &Glass, r: Rect, bg: Rgb) {
         // Masts, and canvas on them if she has sail set.
         let mid = (s.layout.bow_y + s.layout.stern_y) as f32 / 2.0;
         let yard = s.class.beam_m * 1.8 * (0.4 + 0.6 * aspect(s.craft.heading, seen.bearing).cos().abs());
-        for m in &s.layout.masts {
+        for (k, m) in s.layout.masts.iter().enumerate() {
             let along = mid - m.y as f32;
             let (mx, my) = (s.craft.x + bx * along, s.craft.y + by * along);
             let mc = col_at(mx, my).floor() as i32;
+            // A mast that has lost its topmast stands about half as high; a split sail hangs in ribbons.
+            let top = deck + s.class.length_m * 0.45 * s.rigging.tall(k);
+            let split = s.rigging.sails.iter().any(|x| x.mast == Some(k) && x.canvas.gone());
             let (t0, t1) = (row_at(top).round() as i32, row_at(deck.max(low)).round() as i32);
             for row in t0..t1 {
                 put(f, &mut depth, mc, row, d, '|', shade(MAST));
@@ -638,13 +740,21 @@ pub fn draw(f: &mut Frame, g: &Game, gl: &Glass, r: Rect, bg: Rgb) {
                 let (r0, r1) = (row_at(top * 0.92).round() as i32, row_at((deck + 1.5 + (top - deck) * 0.5 * (1.0 - s.set)).max(low)).round() as i32);
                 for row in r0..r1 {
                     for c in (mc as f32 - w).round() as i32..=(mc as f32 + w).round() as i32 {
+                        if split && (c * 5 + row * 3).rem_euclid(4) != 0 {
+                            continue;
+                        }
                         put(f, &mut depth, c, row, d - 0.1, if row == r0 { '=' } else { '%' }, shade(CANVAS));
                     }
                 }
             }
         }
     }
-    veil(f, &air, &fld, r, above_sea(e, air.sea_level), &depth);
+    // The rain, and then the fog and the smoke, which are nearer as a rule.
+    let from = above_sea(e, air.sea_level);
+    let dim = 0.15 + 0.85 * light;
+    let near: Vec<Murk> = g.smoke.iter().map(|(m, _)| m).chain(&g.fog.murks).copied().collect();
+    veil(f, &g.weather.squalls.rain, RAIN.scale(dim), true, &fld, r, from, &depth);
+    veil(f, &near, FOG.scale(dim), false, &fld, r, from, &depth);
     // The reticle, on the horizontal down the middle.
     let (mc, mr) = (r.w / 2, (fld.row(0.0).round() as i32).clamp(0, r.h - 3));
     let mark = |f: &mut Frame, c: i32, row: i32, ch: char| {
@@ -688,16 +798,80 @@ pub fn draw(f: &mut Frame, g: &Game, gl: &Glass, r: Rect, bg: Rgb) {
     }
 }
 
-/// Fog and smoke over the picture: each cell fades into them by how much of them its line of sight
-/// passes through before it comes to what is drawn there (`depth`), and to the sky over their tops.
-/// So a bank is a grey wall standing on the sea, and a ship's masts stand out of a low one.
-fn veil(f: &mut Frame, air: &Air, fld: &Field, r: Rect, eye: V3, depth: &[f32]) {
-    let face = FOG.scale(0.15 + 0.85 * air.light);
+/// The squalls that way, over the sea and the sky: the cloud, its foot dark and its top heaped up, and
+/// the white water where its wind strikes the sea. The rain between them is hung by [`veil`].
+fn squalls(f: &mut Frame, g: &Game, fld: &Field, r: Rect, eye: (f32, f32, f32), light: f32, depth: &mut [f32]) {
+    let eye_h = eye.2 - g.sea.tide();
+    let dim = 0.15 + 0.85 * light;
+    for s in g.weather.squalls.all.iter().filter(|s| s.strength > 0.1) {
+        for c in 0..r.w {
+            let b = fld.bearing_of(c);
+            let at = |d: f32| (eye.0 + b.sin() * d, eye.1 - b.cos() * d);
+            if let Some((near, far)) = s.along((eye.0, eye.1), b, LEANS) {
+                let (near, far) = (near.max(60.0), far.min(FAR));
+                // The highest of its top along the line of sight; its foot, from the far edge up to the near one.
+                let top = (0..=8).map(|k| near + (far - near) * k as f32 / 8.0).map(|d| { let (x, y) = at(d); sight::elevation(eye_h, d, s.cloud_top(x, y)) }).fold(f32::MIN, f32::max);
+                let (foot, brow) = (sight::elevation(eye_h, far, CLOUD.0), sight::elevation(eye_h, near, CLOUD.0));
+                for row in fld.row(top).round().max(0.0) as i32..(fld.row(foot).round() as i32).min(r.h - 1) {
+                    let el = fld.elevation_of(row);
+                    // How far up its face, and how the cloud lies in heaps on it.
+                    let up = ((el - brow) / (top - brow).max(1e-3)).clamp(0.0, 1.0);
+                    let heap = value2(77, b * 22.0, el * 30.0);
+                    let (ch, fg, bg) = match up + 0.5 * (heap - 0.5) {
+                        u if u < 0.12 => (if heap > 0.6 { ':' } else { ' ' }, Rgb(70, 86, 110), Rgb(36, 42, 56)),
+                        u if u < 0.75 => (if heap > 0.6 { '%' } else if heap > 0.42 { ':' } else { ' ' }, Rgb(126, 132, 146), Rgb(70, 86, 110)),
+                        _ => (if heap > 0.5 { '@' } else { '%' }, Rgb(206, 206, 212), Rgb(126, 132, 146)),
+                    };
+                    depth[(row * r.w + c) as usize] = near;
+                    f.set(r.x + c, r.y + row, Cell::new(ch, fg.scale(dim), bg.scale(dim)));
+                }
+            }
+            // White water: the line where it strikes with the spray torn up over it, thinner the higher
+            // (a glass shows it as soon as she is a mile or two off), and the caps on the sea behind that.
+            let chance = |row: i32, salt: i32| (hash3(c, row, salt, 0x5C0A) & 0xFF) as f32 / 255.0;
+            let white = WHITE_WATER.scale(dim);
+            let front = s.front_along((eye.0, eye.1), b).filter(|d| (30.0..sight::horizon(eye_h)).contains(d));
+            let line = front.map(|d| fld.row(sight::elevation(eye_h, d, 0.0)).round() as i32);
+            if let (Some(d), Some(line)) = (front, line) {
+                let top = fld.row(sight::elevation(eye_h, d, SPRAY * (0.5 + value2(83, b * 180.0, g.time as f32 / 6.0)))).round() as i32;
+                for row in top.max(0)..line.min(r.h - 1) {
+                    let k = (row * r.w + c) as usize;
+                    if depth[k] > d && chance(row, (g.time * 2.0) as i32) < 0.55 * (row - top + 1) as f32 / (line - top) as f32 {
+                        depth[k] = d;
+                        f.set(r.x + c, r.y + row, Cell::new(if (c + row) % 2 == 0 { '\'' } else { '*' }, white, RAIN.scale(dim)));
+                    }
+                }
+            }
+            for row in 0..r.h - 1 {
+                let el = fld.elevation_of(row);
+                let struck = line == Some(row);
+                if depth[(row * r.w + c) as usize] != f32::MAX || el >= 0.0 && !struck {
+                    continue;
+                }
+                let (x, y) = at((eye_h / (-el).max(1e-5).tan()).min(FAR));
+                if struck || chance(row, (g.time / 1.5) as i32) < 0.4 * s.gust(x, y) {
+                    let bg = f.get(r.x + c, r.y + row).bg;
+                    f.set(r.x + c, r.y + row, Cell::new(if struck && chance(row, 7) < 0.75 { '^' } else if chance(row, 9) < 0.6 { '~' } else { '*' }, white, bg));
+                }
+            }
+        }
+    }
+}
+
+/// Murk over the picture (fog and smoke, or rain): each cell fades to `face` by how much of it its line
+/// of sight passes through before it comes to what is drawn there (`depth`), and to the sky over its
+/// top. So a bank is a grey wall standing on the sea, and a ship's masts stand out of a low one; and
+/// rain (`streaks`) is a dark curtain from the cloud to the sea.
+#[allow(clippy::too_many_arguments)]
+fn veil(f: &mut Frame, murks: &[Murk], face: Rgb, streaks: bool, fld: &Field, r: Rect, eye: V3, depth: &[f32]) {
+    if murks.is_empty() {
+        return;
+    }
     for c in 0..r.w {
         let b = fld.bearing_of(c);
         let dir = (b.sin(), -b.cos());
         // Those that lie that way at all, whatever their tops.
-        let there: Vec<&Murk> = air.murk.iter().filter(|m| fog::chord(m, [eye[0], eye[1], 0.0], dir, 0.0, FAR).is_some()).collect();
+        let there: Vec<&Murk> = murks.iter().filter(|m| fog::chord(m, [eye[0], eye[1], 0.0], dir, 0.0, FAR).is_some()).collect();
         if there.is_empty() {
             continue;
         }
@@ -707,14 +881,23 @@ fn veil(f: &mut Frame, air: &Air, fld: &Field, r: Rect, eye: V3, depth: &[f32]) 
             let thing = at < f32::MAX;
             // The sea is as far off as the line takes to come down to it; the sky is beyond everything.
             let far = if thing { at } else if at == f32::MAX && climb < 0.0 { (eye[2] / -climb).min(FAR) } else { FAR };
-            let taken: f32 = there.iter().filter_map(|m| fog::chord(m, eye, dir, climb, far).map(|(a, b)| fog::sigma(m.visibility) * (b - a))).sum();
-            let hid = 1.0 - (-taken).exp();
-            if hid < 0.05 {
+            let hides = |far: f32| 1.0 - (-there.iter().filter_map(|m| fog::chord(m, eye, dir, climb, far).map(|(a, b)| fog::sigma(m.visibility) * (b - a))).sum::<f32>()).exp();
+            let hid = hides(far);
+            // What stands in the rain or before it has the curtain behind it.
+            let behind = if streaks && thing { hides(FAR) } else { hid };
+            if behind < 0.05 {
                 continue;
             }
             let old = f.get(r.x + c, r.y + row);
+            if streaks && hid > 0.6 && !(thing && hid < 0.98) {
+                // Falling in shafts, some thicker than others.
+                let shaft = value2(91, c as f32 / 5.0, row as f32 / 40.0);
+                let ch = if (c * 7 + row * 11).rem_euclid(13) < (9.0 * shaft) as i32 { if (c + row) % 3 == 0 { ':' } else { '|' } } else { ' ' };
+                f.set(r.x + c, r.y + row, Cell::new(ch, face.lerp(Rgb(150, 160, 176), 0.6), old.bg.lerp(face, hid)));
+                continue;
+            }
             let ch = if hid > if thing { 0.98 } else { 0.6 } { ' ' } else { old.ch };
-            f.set(r.x + c, r.y + row, Cell::new(ch, old.fg.lerp(face, hid * if thing { 0.7 } else { 1.0 }), old.bg.lerp(face, hid)));
+            f.set(r.x + c, r.y + row, Cell::new(ch, old.fg.lerp(face, hid * if thing { 0.7 } else { 1.0 }), old.bg.lerp(face, behind)));
         }
     }
 }

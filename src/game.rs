@@ -11,9 +11,11 @@ use crate::fog::{self, Bank, Fog};
 use crate::foul::{self, Foul};
 use crate::glass;
 use crate::melee;
+use crate::rigging::{self, Gave};
 use crate::screen::points;
 use crate::ship::{wrap, Fire, Mark, Ship};
 use crate::signals::{self, Reading};
+use crate::squall::Squall;
 use crate::weather::{self, Weather};
 use tachyon::ballistics::{Ballistics, Body, Shot, ShotEvent, V3};
 use tachyon::craft::{self, CraftEvent};
@@ -48,8 +50,27 @@ pub struct Ground {
 /// Seconds a ship that took the ground must stay off it before the log says she floats off.
 pub const OFF_THE_GROUND: f64 = 30.0;
 
+/// What the log has told of a ship under a press of sail: how far over she lies (1 laid over, 2 on
+/// her beam ends), and of each of her sails, that it is split (1) or its spar gone (2).
+#[derive(Clone, Debug, Default)]
+struct Aloft {
+    heel: u8,
+    sails: Vec<u8>,
+}
+
 /// The fog scenario's wind is a point to the west of north (radians).
 const FOG_WIND_OFF: f32 = std::f32::consts::TAU / 32.0;
+
+/// The course (radians) of the chase in the squall scenario: ESE, with the wind on the beam.
+const SQUALL_COURSE: f32 = 1.92;
+
+/// Heeled this far by the wind (radians, the waves averaged out of it) a ship is laid over, her lee
+/// rail under; and this far, on her beam ends.
+pub const LAID_OVER: f32 = 12.0 * std::f32::consts::PI / 180.0;
+pub const BEAM_ENDS: f32 = 20.0 * std::f32::consts::PI / 180.0;
+/// The colours of what the officer of the watch says when it cannot wait, and of what carries away.
+const URGENT: Rgb = Rgb(255, 200, 120);
+const CARRIED_AWAY: Rgb = Rgb(255, 150, 100);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scenario {
@@ -67,6 +88,9 @@ pub enum Scenario {
     /// Your sloop and a brig in company, a frigate coming down on you, and a fog bank coming down
     /// on all three (after the legacy `fog_bank`).
     Fog,
+    /// Your sloop in chase of a brig, both under all plain sail, and a squall coming down on the two
+    /// of them (after the legacy note, "a squall line comes down on an over-canvassed frigate").
+    Squall,
     /// A ship of your choice, the sea, nobody else.
     FreeSailing(usize),
 }
@@ -80,6 +104,7 @@ impl Scenario {
             Scenario::Squadron => "A squadron: your sloop and two brigs against two brigs".into(),
             Scenario::TheLine => "Ship of the line: 74 against 74".into(),
             Scenario::Fog => "Fog on the wind: your sloop and a brig, a frigate, and a bank coming down".into(),
+            Scenario::Squall => "A press of sail: your sloop in chase of a brig, and a squall coming down".into(),
             Scenario::FreeSailing(_) => "Free sailing".into(),
         }
     }
@@ -110,6 +135,12 @@ pub struct Game {
     /// Her officer of the watch has said that the wind heads her: the course given is nearer the
     /// wind than she will lie (said again once she can lie it, and it heads her once more).
     pub headed: bool,
+    /// He has said that she is over-pressed, and that a spar of hers is sprung (each said again once she
+    /// has been eased, and is so once more).
+    pub over_pressed: bool,
+    sprung: bool,
+    /// What has been told of each ship's rigging and of her heel (by ship).
+    aloft: Vec<Aloft>,
     pub cultures: Vec<Culture>,
     pub rng: Rng,
     pub time: f64,
@@ -174,6 +205,9 @@ impl Game {
             books: Vec::new(),
             told_of: Vec::new(),
             headed: false,
+            over_pressed: false,
+            sprung: false,
+            aloft: Vec::new(),
             cultures,
             rng: Rng::new(seed),
             time: hour * 3600.0,
@@ -192,6 +226,8 @@ impl Game {
             Scenario::TheLine => (vec![("ship_of_the_line_74", 2900.0, 5300.0, 0.4)], vec![("ship_of_the_line_74", 4100.0, 4200.0, 4.5)]),
             // You heading east with the wind on the beam, the brig a couple of cables to windward, the frigate ahead of you standing the other way.
             Scenario::Fog => (vec![("sloop_18", 2600.0, 6300.0, 1.57), ("brig_14", 2560.0, 5900.0, 1.57)], vec![("frigate_38", 3900.0, 6420.0, 4.75)]),
+            // You and she standing to the south-eastward with the wind on the beam, she three cables ahead of you.
+            Scenario::Squall => (vec![("sloop_18", 1400.0, 5600.0, SQUALL_COURSE)], vec![("brig_14", 1965.0, 5805.0, SQUALL_COURSE)]),
             Scenario::FreeSailing(i) => (vec![(classes.get(i).map(|c| c.key.as_str()).unwrap_or("brig_14"), 3000.0, 5000.0, 0.4)], vec![]),
         };
         // The first of yours is the flagship, which you command; the rest sail under captains of their own.
@@ -210,7 +246,7 @@ impl Game {
             g.say(format!("In company: {}. Signal them from the SIGNALS panel (4).", consorts.join(" and ")), Rgb(236, 222, 180));
         }
         if !enemies.is_empty() {
-            let whither = if scenario == Scenario::Fog { "eastward" } else { "north-east" };
+            let whither = if matches!(scenario, Scenario::Fog | Scenario::Squall) { "eastward" } else { "north-east" };
             g.say(format!("{} of the {} in sight to the {whither}.", enemies.join(" and "), g.cultures[1].name), Rgb(236, 222, 180));
             g.say("Beat to quarters (b), name your mark (n), and fire as they bear (f) or by broadside ([ and ]).", Rgb(170, 170, 180));
         }
@@ -221,9 +257,57 @@ impl Game {
             let brig = (g.ships[1].craft.x, g.ships[1].craft.y);
             g.lay_fog(brig, 60.0, 1100.0, 380.0, 20.0, 90.0);
         }
+        if scenario == Scenario::Squall {
+            g.chase_into_a_squall();
+        }
         // Everyone in sight of each other knows it from the first.
         g.look_out();
         g
+    }
+
+    /// The squall scenario: you chase, and she runs. She carries dispatches and has orders to keep out
+    /// of an action (as if No. 9 held her for a quarter of an hour), and her captain is known for
+    /// carrying on: bold, careless, and not much of a seaman. Her main topmast was sprung in the last
+    /// blow and has been fished, under a new main topsail that will stand more than it can; her fore
+    /// topsail is an old one. Both have everything set and good way on them, and a squall that blows a
+    /// strong gale is a mile and a half to windward, square across where the two of them will be when it
+    /// gets there.
+    fn chase_into_a_squall(&mut self) {
+        for s in &mut self.ships {
+            s.orders.sail = 1.0;
+            s.set = 1.0;
+            let (fwd, _) = s.craft.axes();
+            (s.craft.vx, s.craft.vy) = (4.5 * fwd.0, 4.5 * fwd.1);
+        }
+        self.ships[0].orders.course = Some(self.ships[0].craft.heading);
+        if let Some(c) = self.captains[1].as_mut() {
+            (c.skill, c.aggression, c.caution, c.discipline) = (0.2, 0.95, 0.05, 1.0);
+            if let Some(order) = signals::by_number(9) {
+                c.hear(order, 1);
+            }
+            if let Some(h) = c.held.as_mut() {
+                h.left = 900.0;
+            }
+        }
+        for s in &mut self.ships[1].rigging.sails {
+            match s.mast {
+                Some(0) => (s.canvas.bears, s.spar.bears) = (rigging::CANVAS.0, rigging::SPARS.1),
+                Some(1) => (s.canvas.bears, s.spar.bears, s.spar.strain) = (rigging::CANVAS.1, rigging::CANVAS.0, rigging::SPRUNG),
+                _ => {}
+            }
+        }
+        let (you, fwd) = (&self.ships[0].craft, self.ships[0].craft.axes().0);
+        let there = (you.x + 1500.0 * fwd.0, you.y + 1500.0 * fwd.1);
+        self.lay_squall(there, 2700.0, 1800.0, 1800.0, 21.0);
+    }
+
+    /// Lay a squall down to windward of a place: its front `off` metres up the wind from there, `half`
+    /// metres from its middle to its ends and `deep` from front to rear, blowing `blow` m/s.
+    pub fn lay_squall(&mut self, of: (f32, f32), off: f32, half: f32, deep: f32, blow: f32) {
+        let from = self.weather.from;
+        let at = (of.0 + from.sin() * off, of.1 - from.cos() * off);
+        let seed = self.rng.next_u64() as u32;
+        self.weather.squalls.lay(Squall::new(seed, at, from, half, deep, blow));
     }
 
     /// Lay a fog bank down to windward of a place: its near face `off` metres up the wind from there,
@@ -262,6 +346,11 @@ impl Game {
         &self.ships[0]
     }
 
+    /// Everything in the weather that light struggles through: the fog, and the rain under squalls.
+    pub fn veils(&self) -> impl Iterator<Item = &Murk> + Clone + '_ {
+        self.fog.murks.iter().chain(&self.weather.squalls.rain)
+    }
+
     /// Is ship `i` in sight from yours (your own always is)?
     pub fn in_sight(&self, i: usize) -> bool {
         i == 0 || self.books.first().is_some_and(|b| b.in_sight(i))
@@ -285,32 +374,38 @@ impl Game {
     pub fn tick(&mut self) {
         let dt = SECS as f32;
         self.time += SECS;
-        // The wind drifts, gusts and comes round (ENV-01, ENV-08); the officer of the watch says so.
+        // The wind drifts, gusts and comes round (ENV-01, ENV-08), and squalls come down it (ENV-04);
+        // the officer of the watch says so.
         self.weather.step(self.time, dt);
+        self.weather.brew((self.ships[0].craft.x, self.ships[0].craft.y));
         self.wind = self.weather.wind;
         self.weather_news();
+        self.look_to_windward();
+        self.squall_news();
         // Fog and mist come and go on it (ENV-22), and every ship's lookouts look about them.
         self.fog.step(self.time, dt, self.wind, (self.ships[0].craft.x, self.ships[0].craft.y));
         self.fog_news(dt);
         self.look_out();
         self.sight_news();
         self.sea.step(dt, self.wind);
-        // Each ship has the wind where she is: the general wind, with the puff or lull on her.
+        // Each ship has the wind where she is: the general wind with the puff or lull on her, or a squall's.
         let airs: Vec<(f32, f32)> = self.ships.iter().map(|s| self.weather.at(s.craft.x, s.craft.y)).collect();
-        // Captains decide (by the general wind: they do not plan by the puffs), each on what his own lookouts have seen (CAP-07).
+        // Captains decide (by the general wind: they do not plan by the puffs, but in a squall they have its wind to steer by), each on what his own lookouts have seen (CAP-07).
         let truth: Vec<Contact> = self.ships.iter().map(|s| Contact { id: s.id, x: s.craft.x, y: s.craft.y, heading: s.craft.heading, vx: s.craft.vx, vy: s.craft.vy, faction: s.faction, struck: s.struck, hurt: ai::hurt(s), fighters: crate::crew::boarding_party(&s.people, &|i| s.able(&s.people[i]), 999).len(), seen: true }).collect();
         for i in 0..self.ships.len() {
             if self.captains[i].is_none() {
                 continue;
             }
             let contacts = self.known_to(i, &truth);
+            let squall = self.weather.squalls.gust(self.ships[i].craft.x, self.ships[i].craft.y) > 0.2;
+            let wind = if squall { airs[i] } else { self.wind };
             if let Some(cap) = self.captains[i].as_mut() {
-                ai::command(cap, &mut self.ships[i], &contacts, &self.sea, self.wind, dt);
+                ai::command(cap, &mut self.ships[i], &contacts, &self.sea, wind, dt);
             }
         }
-        // Ships work: helm, sail, guns. Guns cannot be laid on a mark the fog hides.
+        // Ships work: helm, sail, guns. Guns cannot be laid on a mark that fog or rain hides.
         for i in 0..self.ships.len() {
-            self.ships[i].blind = self.ships[i].orders.target.is_some_and(|t| t < self.ships.len() && glass::fog_hides(self, i, t));
+            self.ships[i].blind = self.ships[i].orders.target.is_some_and(|t| t < self.ships.len() && glass::weather_hides(self, i, t).is_some());
         }
         let marks: Vec<Option<Mark>> = (0..self.ships.len()).map(|i| self.ships[i].orders.target.filter(|_| !self.ships[i].blind).and_then(|t| self.mark_of(t))).collect();
         for i in 0..self.ships.len() {
@@ -328,6 +423,7 @@ impl Game {
                 self.shots.fire(s);
             }
         }
+        self.rigging_news();
         // Hulls float, sail and roll; their people live.
         for (s, air) in self.ships.iter_mut().zip(&airs) {
             s.craft.step(&self.sea, *air);
@@ -399,8 +495,8 @@ impl Game {
                 continue;
             }
             let land = *f.track.last().unwrap_or(&f.track[0]);
-            // Nobody can call it if it fell in the fog, or if the fog hides the mark it is to be called against.
-            if !glass::shows_through(self, f.shooter, land) || glass::fog_hides(self, f.shooter, t.id) {
+            // Nobody can call it if it fell in fog or rain, or if they hide the mark it is to be called against.
+            if !glass::shows_through(self, f.shooter, land) || glass::weather_hides(self, f.shooter, t.id).is_some() {
                 continue;
             }
             let (from, mark) = ((self.ships[f.shooter].craft.x, self.ships[f.shooter].craft.y), (t.craft.x, t.craft.y));
@@ -471,22 +567,26 @@ impl Game {
         }
     }
 
-    /// Splinters fly from a struck cell into the men near it.
-    fn splinters(&mut self, ship: usize, cell: Pos, intensity: f32) {
-        let s = &mut self.ships[ship];
-        // The men on that deck near the hole, nearest first.
-        let mut near: Vec<(ThingId, i32)> = s
-            .craft
-            .scene
+    /// The men on a deck within two cells of a place on it, nearest first, and how near.
+    fn men_by(&self, ship: usize, cell: Pos) -> Vec<(ThingId, i32)> {
+        let scene = &self.ships[ship].craft.scene;
+        let mut near: Vec<(ThingId, i32)> = scene
             .life
             .creatures
             .iter()
             .filter(|c| c.alive)
-            .filter_map(|c| s.craft.scene.things.get(c.thing).map(|t| (c.thing, t.pos())))
+            .filter_map(|c| scene.things.get(c.thing).map(|t| (c.thing, t.pos())))
             .filter(|(_, p)| p.z == cell.z && p.dist2d(cell) <= 2)
             .map(|(id, p)| (id, p.dist2d(cell)))
             .collect();
         near.sort_by_key(|(_, d)| *d);
+        near
+    }
+
+    /// Splinters fly from a struck cell into the men near it.
+    fn splinters(&mut self, ship: usize, cell: Pos, intensity: f32) {
+        let near = self.men_by(ship, cell);
+        let s = &mut self.ships[ship];
         let most = intensity.ceil().clamp(1.0, 3.0) as usize;
         let mut hit = 0;
         for (id, d) in near {
@@ -576,7 +676,10 @@ impl Game {
             self.headed = false;
             return;
         };
-        let (from, close) = (self.weather.from, ai::pointing(you));
+        // (By the wind of a squall while one is on her.)
+        let (x, y) = (you.craft.x, you.craft.y);
+        let from = if self.weather.squalls.gust(x, y) > 0.5 { weather::from_of(self.weather.at(x, y)) } else { self.weather.from };
+        let close = ai::pointing(you);
         let off = wrap(course - from);
         if !self.headed && off.abs() < close - 2f32.to_radians() {
             self.headed = true;
@@ -597,6 +700,113 @@ impl Game {
         self.fog.look_round(eye, dt);
         for line in self.fog.news(at, vel, self.wind, dt) {
             self.say(line, weather::SKY);
+        }
+    }
+
+    /// What each ship's own lookouts have seen coming down the wind, for her captain to reckon with (ENV-04).
+    fn look_to_windward(&mut self) {
+        let none = self.weather.squalls.all.is_empty();
+        for i in 0..self.ships.len() {
+            let c = &self.ships[i].craft;
+            let coming = if none { None } else { self.weather.squalls.coming((c.x, c.y), (c.vx, c.vy), glass::calls_weather_at(self, i)) };
+            self.ships[i].coming = coming;
+        }
+    }
+
+    /// The officer of the watch on squalls (ENV-04): one sighted, and when it will strike; close aboard,
+    /// and whether she is snugged down for it; striking, and gone by.
+    fn squall_news(&mut self) {
+        if self.weather.squalls.all.is_empty() {
+            return;
+        }
+        let you = &self.ships[0];
+        let (at, vel, set) = ((you.craft.x, you.craft.y), (you.craft.vx, you.craft.vy), you.ordered_sail());
+        let sees = glass::calls_weather_at(self, 0);
+        for (line, urgent) in self.weather.squalls.news(at, vel, set, sees) {
+            self.say(line, if urgent { URGENT } else { weather::SKY });
+        }
+    }
+
+    /// What a press of sail does (SAIL-12), told in the log: of your own ship as it happens, that she is
+    /// over-pressed, laid over, and what gives aloft; of another, how she lies and what she has lost,
+    /// as soon as you have her in sight to see it. A topmast that goes comes down on the men under it.
+    fn rigging_news(&mut self) {
+        self.aloft.resize_with(self.ships.len(), Aloft::default);
+        let press = self.ships[0].press;
+        if press > rigging::PRESSED && !self.over_pressed {
+            self.over_pressed = true;
+            // For the wind she has, or the squall that has struck and is getting up yet.
+            let you = &self.ships[0];
+            let wind = you.coming.filter(|c| c.secs < 10.0).map_or(you.felt, |c| c.blow.max(you.felt));
+            let bears = crate::screen::sail_words(rigging::carries(wind));
+            self.say(format!("She is over-pressed! In this wind she will bear {bears}, no more."), URGENT);
+        } else if press < 0.9 {
+            (self.over_pressed, self.sprung) = (false, false);
+        }
+        for i in 0..self.ships.len() {
+            for g in std::mem::take(&mut self.ships[i].gave) {
+                if let Gave::Fell(spar, Some(mast)) = g {
+                    self.top_hamper(i, mast, spar);
+                }
+                if i == 0 {
+                    let (line, c) = match g {
+                        Gave::Split(sail) => (format!("The {sail} splits!"), CARRIED_AWAY),
+                        // The first is warning enough.
+                        Gave::Sprung(_) if std::mem::replace(&mut self.sprung, true) => continue,
+                        Gave::Sprung(spar) => (format!("The {spar} is sprung! Aloft they will not stand much more of this."), URGENT),
+                        Gave::Fell(spar, Some(_)) => (format!("The {spar} goes over the side, and all it carried! The wreck tows alongside: cut it away!"), CARRIED_AWAY),
+                        Gave::Fell(spar, None) => (format!("The {spar} carries away, and tows alongside!"), CARRIED_AWAY),
+                        Gave::Cleared => ("The wreck is cut away.".into(), weather::SKY),
+                        Gave::Bent(sail) => (format!("The topmen have bent a new {sail}."), weather::SKY),
+                    };
+                    self.say(line, c);
+                }
+            }
+            if !self.in_sight(i) || self.ships[i].craft.state == craft::Floating::Foundered {
+                continue;
+            }
+            let s = &self.ships[i];
+            let (heel, was) = (s.heel.abs(), self.aloft[i].heel);
+            let over = if heel > BEAM_ENDS { 2 } else if heel > LAID_OVER { was.max(1) } else if heel < 0.5 * LAID_OVER { 0 } else { was };
+            let seen: Vec<u8> = s.rigging.sails.iter().map(|x| if x.spar.gone() { 2 } else { x.canvas.gone() as u8 }).collect();
+            let told = std::mem::replace(&mut self.aloft[i], Aloft { heel: over, sails: seen.clone() });
+            let now = |n: u8| -> Vec<String> {
+                let new = s.rigging.sails.iter().enumerate().filter(|&(k, _)| seen[k] == n && told.sails.get(k).copied().unwrap_or(0) < n);
+                new.map(|(_, x)| format!("her {}", if n == 2 { x.spar.name } else { x.canvas.name })).collect()
+            };
+            let mut lines = Vec::new();
+            if over > was {
+                let who = if i == 0 { "She".to_string() } else { format!("The {}", s.name) };
+                lines.push(if over == 2 { format!("{who} is on her beam ends!") } else { format!("{who} is laid over, her lee rail under!") });
+            }
+            if i > 0 {
+                let (split, gone) = (now(1), now(2));
+                if !gone.is_empty() {
+                    lines.push(format!("The {} has lost {}!", s.name, gone.join(" and ")));
+                }
+                if !split.is_empty() {
+                    lines.push(format!("The {} has split {}.", s.name, split.join(" and ")));
+                }
+            }
+            for l in lines {
+                self.say(l, CARRIED_AWAY);
+            }
+        }
+    }
+
+    /// A topmast of ship `i` comes down, and on some of the men about the foot of the mast (SAIL-12).
+    fn top_hamper(&mut self, i: usize, mast: usize, spar: &str) {
+        let Some(&foot) = self.ships[i].layout.masts.get(mast) else { return };
+        for (id, _) in self.men_by(i, foot) {
+            if !self.rng.chance(0.2) {
+                continue;
+            }
+            let force = 40.0 + 160.0 * self.rng.f32();
+            let s = &mut self.ships[i];
+            if let Some(what) = wound(s, id, DamageKind::Blunt, force, &mut self.rng) {
+                let who = s.craft.scene.life.name(&s.craft.scene.things, id);
+                s.notes.push(crate::ship::Note { text: format!("{who} is struck by the {spar} as it falls: {what}."), urgent: false });
+            }
         }
     }
 
@@ -655,11 +865,18 @@ impl Game {
             let (dx, dy) = (r.x - you.craft.x, r.y - you.craft.y);
             let place = format!("bearing {}, {}", points(dx.atan2(-dy)), glass::range_words(dx.hypot(dy)));
             let c = if s.faction == you.faction { Rgb(180, 210, 170) } else { Rgb(240, 180, 130) };
-            let hidden = fog::through(&self.fog.murks, eye, [r.x, r.y, 3.0]) < 0.2;
+            let there = [r.x, r.y, 3.0];
+            let hidden = if fog::through(&self.fog.murks, eye, there) < 0.2 {
+                " in the fog"
+            } else if fog::through(self.veils(), eye, there) < 0.2 {
+                " in the rain"
+            } else {
+                ""
+            };
             lines.push(match (now, was) {
                 (true, None) => (format!("Sail ho! The {} ({}), {place}.", s.name, s.class.name), c),
                 (true, _) => (format!("The {} is in sight again, {place}.", s.name), c),
-                (false, _) => (format!("We lose the {}{}: last seen {place}.", s.name, if hidden { " in the fog" } else { "" }), c),
+                (false, _) => (format!("We lose the {}{hidden}: last seen {place}.", s.name), c),
             });
         }
         for (l, c) in lines {
@@ -803,7 +1020,7 @@ impl Game {
                 .filter(|&k| self.ships[k].faction == self.ships[0].faction && fly.request.to.includes(k) && !fly.answered.contains(&k) && !self.ships[k].struck && self.ships[k].craft.state != tachyon::craft::Floating::Foundered)
                 .collect();
             if !unread.is_empty() {
-                let why = if unread.iter().all(|&k| glass::fog_between(self, k, 0)) { " for the fog" } else { "" };
+                let why = glass::why_unread(self, &unread, 0);
                 let who: Vec<String> = unread.iter().map(|&k| format!("the {}", self.ships[k].name)).collect();
                 self.say(format!("No. {} comes down: {} never made it out{why}.", fly.request.number, who.join(" and ")), Rgb(240, 180, 130));
             }

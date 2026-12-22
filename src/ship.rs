@@ -12,7 +12,9 @@ use crate::data::ShipClass;
 use crate::drill::{self, GunState, Store, DRILL, READY};
 use crate::fall::{self, Splash};
 use crate::hull::{self, GunSlot, Kinds, Layout};
+use crate::rigging::{self, Gave, Rigging};
 use crate::signals::{self, Flying, Hoisting, Reading, Request};
+use crate::squall::Coming;
 use std::f32::consts::{PI, TAU};
 use tachyon::ballistics::{elevation_for, Shot};
 use tachyon::craft::Craft;
@@ -30,6 +32,10 @@ pub const HOVE_TO_MAIN: f32 = 0.15;
 
 /// How often (seconds) she counts what her men have lost for good.
 const STOCK_EVERY: f32 = 4.0;
+/// A hand who is no topman, hauling with the rest, does this much of a topman's work on her canvas.
+const ALL_HANDS: f32 = 0.1;
+/// Her heel is taken over about this many seconds: a few rolls.
+const HEEL_SECS: f32 = 10.0;
 
 #[inline]
 pub fn wrap(a: f32) -> f32 {
@@ -91,6 +97,19 @@ pub struct Ship {
     pub orders: Orders,
     /// Canvas actually set, 0..1.
     pub set: f32,
+    /// Her sails and spars, as things that strain and give (SAIL-12); what has given way aloft that
+    /// the game has not yet told of.
+    pub rigging: Rigging,
+    pub gave: Vec<Gave>,
+    /// The wind as she feels it (m/s), eased over a few seconds, and the load it puts on what she has
+    /// set: 1 is as much as she can carry (`rigging::load`).
+    pub felt: f32,
+    pub press: f32,
+    /// How far she heels (radians, + starboard side down) with the waves averaged out of it.
+    pub heel: f32,
+    /// The squall she has to reckon with, as far as her own lookouts have seen it coming (ENV-04).
+    /// Set by the game every tick.
+    pub coming: Option<Coming>,
     pub powder: u32,
     pub shot: u32,
     pub struck: bool,
@@ -106,7 +125,7 @@ pub struct Ship {
     pub stock_cool: f32,
     /// The mark her gun captains were last told to lay on (GUN-15).
     pub told: Option<usize>,
-    /// Fog hides her mark from the guns: they are not laid, and hold their fire at will (ENV-22).
+    /// Fog or rain hides her mark from the guns: they are not laid, and hold their fire at will (ENV-22).
     /// Set by the game every tick.
     pub blind: bool,
     /// The signal locker: a signal asked for and not yet in hand, the one a hand is hoisting,
@@ -197,6 +216,12 @@ impl Ship {
             guns,
             orders: Orders { course: Some(heading), sail: 0.75, quarters: false, fire: Fire::Hold, target: None, cut_free: false, boarders_away: false, heave_to: false, signal: None },
             set: 0.75,
+            rigging: Rigging::new(class, seed),
+            gave: Vec::new(),
+            felt: 0.0,
+            press: 0.0,
+            heel: 0.0,
+            coming: None,
             powder: 0,
             shot: 0,
             struck: false,
@@ -664,6 +689,7 @@ impl Ship {
         self.signal_work(dt);
         self.steer(dt, wind);
         self.make_sail(dt, wind);
+        self.heel += (self.craft.roll - self.heel) * (dt / HEEL_SECS).min(1.0);
         if self.orders.quarters {
             self.drill(dt, mark);
         }
@@ -764,7 +790,13 @@ impl Ship {
         self.craft.helm(self.rudder);
     }
 
-    /// Topmen set and take in canvas; the bosun trims the yards to the wind.
+    /// The sail she is under orders to carry, 0..1: what was called for, and no more than topsails hove to.
+    pub fn ordered_sail(&self) -> f32 {
+        if self.orders.heave_to { self.orders.sail.min(HOVE_TO_SAIL) } else { self.orders.sail }
+    }
+
+    /// Topmen set and take in canvas; the bosun trims the yards to the wind; and what is set strains
+    /// at it, and gives if there is too much of it (SAIL-12).
     fn make_sail(&mut self, dt: f32, wind: (f32, f32)) {
         let mut topwork = 0.0;
         for p in &self.people {
@@ -773,11 +805,21 @@ impl Ship {
             }
         }
         let need = (self.class.max_crew as f32 * 0.18).max(4.0);
+        // Where the topmen are too few (a cutter may have none told off, or they are down), all hands
+        // haul: slower than topmen, but her canvas is worked.
+        if topwork < 0.5 * need {
+            let others = self.people.iter().filter(|p| p.role != Role::Topman && self.able(p)).count();
+            topwork = topwork.max((ALL_HANDS * others as f32).min(0.5 * need));
+        }
         // A full company sets her whole plan in about half a minute.
-        let rate = (topwork / need).min(1.5) / 30.0;
-        let ordered = if self.orders.heave_to { self.orders.sail.min(HOVE_TO_SAIL) } else { self.orders.sail };
-        let d = ordered - self.set;
-        self.set += d.clamp(-rate * dt * 1.5, rate * dt);
+        let hands = (topwork / need).min(1.5);
+        let rate = hands / 30.0;
+        let d = self.ordered_sail() - self.set;
+        // It comes in quicker than it is set, but not with more wind in it than she can carry: then it
+        // is hard as a board and is fought in, the slower the harder it blows. The time to shorten sail
+        // is before the squall strikes.
+        let fight = self.press.max(1.0).powi(2);
+        self.set += d.clamp(-rate * dt * 1.5 / fight, rate * dt);
         let set = self.set;
         let (fwd, stb) = self.craft.axes();
         let (ax, ay) = (wind.0 - self.craft.vx, wind.1 - self.craft.vy);
@@ -816,6 +858,17 @@ impl Ship {
                 f.set = set * HOVE_TO_MAIN;
             }
         }
+        // The strain of it aloft: canvas splits and spars go, and what is left draws.
+        self.felt += (m - self.felt) * (dt / 4.0).min(1.0);
+        self.press += (rigging::load(set, m) - self.press) * (dt / 2.0).min(1.0);
+        let foils = &self.craft.foils;
+        let gave = self.rigging.work(|name| foils.iter().find(|f| f.name == name).map_or(0.0, |f| f.set), m, hands, dt);
+        self.gave.extend(gave);
+        for f in self.craft.foils.iter_mut().filter(|f| f.medium == tachyon::craft::Medium::Air) {
+            f.set *= self.rigging.share(&f.name);
+        }
+        // The wreck of a spar tows alongside until it is cut away.
+        self.craft.fouling = self.rigging.drags();
     }
 
     /// The gun crews at work.
@@ -838,7 +891,7 @@ impl Ship {
                 }
                 continue;
             }
-            // There is nothing to lay on while fog hides her mark: she waits, loaded and run out.
+            // There is nothing to lay on while fog or rain hides her mark: she waits, loaded and run out.
             if self.blind && self.guns[g].step == READY - 1 {
                 self.guns[g].waiting = "her mark is hidden";
                 continue;
@@ -966,7 +1019,7 @@ impl Ship {
             }
             self.orders.fire = Fire::Hold;
             if n == 0 {
-                self.note(if self.blind { "No gun on that side is laid: the fog hides her mark." } else { "No gun on that side is ready." }, false);
+                self.note(if self.blind { "No gun on that side is laid: her mark is hidden." } else { "No gun on that side is ready." }, false);
             }
         }
         if self.orders.fire == Fire::AtWill {
