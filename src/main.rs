@@ -14,6 +14,7 @@
 //! squall that blows a gale a mile and a half to windward, and `--sail <0..1>` orders your sail.
 //! `--hour <0..24>` begins a scenario at that hour instead of ten in the forenoon (`--hour 11.95`: just
 //! before the people's dinner); a bench in which a meal was served ends with what is left in the holds.
+//! `--panel crew --man <n>` snapshots the sheet of the `n`th man of the roll.
 
 
 use broadside::game::{Game as World_, Scenario, SECS};
@@ -622,6 +623,10 @@ fn main() -> io::Result<()> {
                 "keys" => Panel::Keys,
                 _ => Panel::Log,
             };
+        }
+        // --man <n>: the man of the roll whose sheet the CREW panel shows.
+        if let Some(n) = arg("--man").and_then(|s| s.parse().ok()) {
+            ui.crew.list.selected = n;
         }
         if let Some(l) = arg("--level").and_then(|s| s.parse().ok()) {
             ui.level = l;

@@ -7,6 +7,7 @@
 use broadside::ai::{Captain, Mission};
 use broadside::crew::{skill_index, Role};
 use broadside::game::{Game, Scenario, SECS};
+use broadside::mood::{Event, Feeling, Mood};
 use broadside::screen::{self, Panel, Ui};
 use broadside::signals::{self, Addressee, Request};
 use tachyon::prelude::*;
@@ -75,7 +76,7 @@ fn a_hand_takes_eight_to_twenty_seconds_by_his_seamanship() {
         let mut g = squadron(5);
         for p in g.ships[0].people.iter_mut() {
             p.skills[skill_index("seamanship")] = seamanship;
-            p.fear = 0.0;
+            p.mood = Mood::default();
         }
         ask(&mut g, 3, Addressee::Squadron);
         g.tick();
@@ -107,7 +108,8 @@ fn a_man_afraid_is_slower_at_the_halliards() {
         for p in g.ships[0].people.iter_mut() {
             p.skills[skill_index("seamanship")] = 0.6;
             p.discipline = 0.0;
-            p.fear = fear;
+            p.mood = Mood::default();
+            p.mood.feel(Feeling::Fear, fear, Event::Gunfire);
         }
         g.ships[0].orders.signal = Some(Request { number: 1, to: Addressee::Squadron, reply: false });
         g.tick();
@@ -121,7 +123,7 @@ fn if_the_hand_falls_the_next_man_begins_it_again() {
     let mut g = squadron(5);
     for p in g.ships[0].people.iter_mut() {
         p.skills[skill_index("seamanship")] = 0.5;
-        p.fear = 0.0;
+        p.mood = Mood::default();
     }
     ask(&mut g, 2, Addressee::Squadron);
     run(&mut g, 7.0);
@@ -420,7 +422,8 @@ fn well_done_heartens_the_company() {
     let fear = |signal: bool| {
         let mut g = squadron(5);
         for p in g.ships[1].people.iter_mut() {
-            p.fear = 0.6;
+            p.mood = Mood::default();
+            p.mood.feel(Feeling::Fear, 0.6, Event::Gunfire);
             p.discipline = 0.0;
         }
         if signal {

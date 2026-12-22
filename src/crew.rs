@@ -8,6 +8,7 @@
 
 use crate::melee::{Arms, Fray, Weapon};
 use crate::mess::{Ate, Errand};
+use crate::mood::{Character, Event, Feeling, Mood};
 use tachyon::lang::Culture;
 use tachyon::life::species;
 use tachyon::prelude::*;
@@ -168,8 +169,8 @@ pub struct Person {
     pub ties: Ties,
     /// What he has lost for good: hands, feet, eyes (`Losses`).
     pub lost: Losses,
-    /// How afraid he is now, 0..1: raised by gunfire near him, scaled by his bravery, fading with time (`frighten`).
-    pub fear: f32,
+    /// What he feels now, and why: fear is one of his feelings (`mood`).
+    pub mood: Mood,
     /// The last meal he had (`mess`).
     pub ate: Option<Ate>,
     /// He is off to the scuttlebutt for a drink of water (`mess`).
@@ -457,6 +458,29 @@ impl Person {
         self.skills[skill_index(s)]
     }
 
+    /// His character, as it bears on what he feels.
+    pub fn character(&self) -> Character {
+        Character { bravery: self.bravery, discipline: self.discipline, temper: self.traits.temper, optimism: self.traits.optimism, resilience: self.traits.resilience }
+    }
+
+    /// Something has happened to him or before his eyes, and he feels about it as such a man does
+    /// (PSY-04). `weight` is how much of it there was: 1 is the whole of what `mood::EVENTS` says.
+    pub fn appraise(&mut self, event: Event, weight: f32) {
+        let who = self.character();
+        self.mood.appraise(event, weight, &who);
+    }
+
+    /// `dt` seconds go by, and what he feels fades.
+    pub fn settle(&mut self, dt: f32) {
+        let who = self.character();
+        self.mood.fade(dt, &who);
+    }
+
+    /// How afraid he is, 0..1.
+    pub fn fear(&self) -> f32 {
+        self.mood.strength(Feeling::Fear)
+    }
+
     /// "a career man-of-war's man of 31, 14 years at sea"
     pub fn story(&self) -> String {
         match self.nickname {
@@ -545,7 +569,7 @@ fn person(culture: &Culture, bg: &Background, rng: &mut Rng) -> Person {
         fray: Fray::default(),
         ties: Ties::default(),
         lost: Losses::default(),
-        fear: 0.0,
+        mood: Mood::default(),
         ate: None,
         errand: None,
     };
@@ -714,29 +738,17 @@ pub fn embark(scene: &mut Scene, kinds: &[(Role, KindId)], p: &mut Person, at: P
 
 /// Gunfire frightens men within this many metres (`docs/legacy/11`, fear).
 pub const FEAR_RANGE: f32 = 400.0;
-/// The fear one unit of noise puts into a man of bravery 0 at point-blank.
-pub const FEAR_PER_BANG: f32 = 0.05;
 
-/// How much a report of `loud` (1 = a gun, a ball striking home 1.5, a ball
-/// in the sea 0.5) at `dist` metres frightens this man: nothing beyond
-/// [`FEAR_RANGE`], more the nearer it is, and less the braver he is.
-pub fn fright(p: &Person, dist: f32, loud: f32) -> f32 {
-    if dist >= FEAR_RANGE {
-        return 0.0;
-    }
-    FEAR_PER_BANG * loud * (1.0 - dist / FEAR_RANGE) * (1.2 - p.bravery)
-}
-
-/// Fear fades by itself, by a fraction each second: the quicker the steadier
-/// the man (a loose man holds it for about a minute, a steady one half that).
-pub fn fear_after(p: &Person, dt: f32) -> f32 {
-    let f = p.fear * (-(0.015 + 0.017 * p.discipline) * dt).exp();
-    if f < 0.002 { 0.0 } else { f }
+/// How much of a report of `loud` (1 = a gun, a ball striking home 1.5, a ball in the sea 0.5) reaches
+/// men `dist` metres off, which is what it weighs with them as [`Event::Gunfire`]: nothing beyond
+/// [`FEAR_RANGE`], and more the nearer it is (PSY-02).
+pub fn reaches(dist: f32, loud: f32) -> f32 {
+    loud * (1.0 - dist / FEAR_RANGE).max(0.0)
 }
 
 /// How much fear slows and spoils a man's work, 0..1 (the steady shrug it off).
 pub fn flinch(p: &Person) -> f32 {
-    (p.fear * (1.0 - 0.6 * p.discipline)).clamp(0.0, 1.0)
+    (p.fear() * (1.0 - 0.6 * p.discipline)).clamp(0.0, 1.0)
 }
 
 /// Practice teaches (`docs/legacy/02` s3): a man's skill creeps up the more he

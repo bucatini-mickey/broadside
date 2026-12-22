@@ -148,7 +148,7 @@ pub struct Fray {
 }
 
 /// His will to fight, 0..1: bravery and discipline, less pain, blood lost
-/// and fatigue, and the fear the guns have put in him (`crew::fright`, PSY-02).
+/// and fatigue, and the fear that is in him (`mood`, PSY-02).
 /// (See the module notes: this is the stand-in for morale.)
 pub fn will(bravery: f32, discipline: f32, fear: f32, c: &Creature) -> f32 {
     let base = 0.2 + 0.55 * bravery + 0.25 * discipline - 0.35 * fear * (1.0 - 0.6 * discipline);
@@ -366,7 +366,7 @@ pub fn step(ship: &mut Ship, rng: &mut Rng, dt: f32, fleet: &[String], lines: &m
         let (w, cond) = {
             let per = &ship.people[p];
             let Some(c) = ship.craft.scene.life.get(id) else { continue };
-            let w = will(per.bravery, per.discipline, per.fear, c);
+            let w = will(per.bravery, per.discipline, per.fear(), c);
             (w, condition(c, w))
         };
         {
@@ -558,7 +558,7 @@ fn state_of(ship: &Ship, p: usize) -> (f32, bool) {
     let per = &ship.people[p];
     match per.thing.and_then(|id| ship.craft.scene.life.get(id)) {
         Some(c) => {
-            let w = will(per.bravery, per.discipline, per.fear, c);
+            let w = will(per.bravery, per.discipline, per.fear(), c);
             (condition(c, w), per.fray.broken)
         }
         None => (1.0, false),

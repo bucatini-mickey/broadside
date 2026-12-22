@@ -1,7 +1,8 @@
-//! Fear from gunfire within 400 m, scaled by bravery (PSY-02).
+//! Fear from gunfire within 400 m, scaled by bravery (PSY-02): one of a man's feelings (PSY-03).
 
-use broadside::crew::{self, fear_after, flinch, fright, FEAR_RANGE};
+use broadside::crew::{self, flinch, reaches, FEAR_RANGE};
 use broadside::game::{Game, Scenario, SECS};
+use broadside::mood::{Event, Feeling, Mood};
 use broadside::ship::Fire;
 
 fn man(bravery: f32, discipline: f32) -> crew::Person {
@@ -9,8 +10,23 @@ fn man(bravery: f32, discipline: f32) -> crew::Person {
     let mut p = g.ships.remove(0).people.remove(3);
     p.bravery = bravery;
     p.discipline = discipline;
-    p.fear = 0.0;
+    p.mood = Mood::default();
     p
+}
+
+/// How much a report of `loud` at `dist` metres frightens a man who was easy before it.
+fn fright(p: &crew::Person, dist: f32, loud: f32) -> f32 {
+    let mut p = p.clone();
+    p.appraise(Event::Gunfire, reaches(dist, loud));
+    p.fear()
+}
+
+/// How afraid a man this much afraid still is some seconds later.
+fn fear_after(p: &crew::Person, fear: f32, secs: f32) -> f32 {
+    let mut p = p.clone();
+    p.mood.feel(Feeling::Fear, fear, Event::Gunfire);
+    p.settle(secs);
+    p.fear()
 }
 
 #[test]
@@ -26,13 +42,11 @@ fn a_bang_frightens_near_more_than_far_and_the_brave_less() {
 
 #[test]
 fn fear_fades_the_quicker_the_steadier_the_man() {
-    let mut loose = man(0.5, 0.1);
-    let mut steady = man(0.5, 0.9);
-    loose.fear = 0.8;
-    steady.fear = 0.8;
-    assert!(fear_after(&steady, 10.0) < fear_after(&loose, 10.0));
-    assert!(fear_after(&loose, 10.0) < 0.8);
-    assert_eq!(fear_after(&loose, 1000.0), 0.0);
+    let loose = man(0.5, 0.1);
+    let steady = man(0.5, 0.9);
+    assert!(fear_after(&steady, 0.8, 10.0) < fear_after(&loose, 0.8, 10.0));
+    assert!(fear_after(&loose, 0.8, 10.0) < 0.8);
+    assert_eq!(fear_after(&loose, 0.8, 1000.0), 0.0);
 }
 
 #[test]
@@ -40,8 +54,9 @@ fn fear_spoils_a_mans_work_unless_he_is_steady() {
     let mut loose = man(0.5, 0.1);
     let mut steady = man(0.5, 0.9);
     assert_eq!(flinch(&loose), 0.0);
-    loose.fear = 0.9;
-    steady.fear = 0.9;
+    for p in [&mut loose, &mut steady] {
+        p.mood.feel(Feeling::Fear, 0.9, Event::Gunfire);
+    }
     assert!(flinch(&loose) > flinch(&steady));
     assert!(flinch(&loose) > 0.5);
 }
@@ -59,7 +74,7 @@ fn a_ship_hears_gunfire_within_400_m_only_and_it_fades() {
     let after = s.dread();
     assert!(after > 0.05, "dread {after}");
     // The braver half of her people are the less afraid.
-    let mut by_nerve: Vec<(f32, f32)> = s.people.iter().map(|p| (p.bravery, p.fear)).collect();
+    let mut by_nerve: Vec<(f32, f32)> = s.people.iter().map(|p| (p.bravery, p.fear())).collect();
     by_nerve.sort_by(|a, b| a.0.total_cmp(&b.0));
     let half = by_nerve.len() / 2;
     let mean = |v: &[(f32, f32)]| v.iter().map(|x| x.1).sum::<f32>() / v.len() as f32;

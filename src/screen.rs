@@ -13,13 +13,14 @@
 //! | the keys worth keeping in front of you                       |
 //! ```
 
-use crate::crew::{Role, SKILLS};
+use crate::crew::{Person, Role, SKILLS};
 use crate::drill;
 use crate::fall::{self, Prediction};
 use crate::fog;
 use crate::game::Game;
 use crate::glass::{self, Glass};
 use crate::mess;
+use crate::mood;
 use crate::rigging;
 use crate::ship::{wrap, Fire, Ship};
 use crate::signals::{self, Addressee, Request};
@@ -661,8 +662,16 @@ fn draw_chart(f: &mut Frame, g: &Game, ui: &Ui, area: Rect) {
 
 /// How long ago your lookouts last saw ship `i`: "40 s", "3 min".
 fn since(g: &Game, i: usize) -> String {
-    let ago = g.books.first().and_then(|b| b.get(i)).map(|r| g.time - r.seen_at).unwrap_or(0.0);
-    if ago < 90.0 { format!("{ago:.0} s") } else { format!("{:.0} min", ago / 60.0) }
+    span(g.books.first().and_then(|b| b.get(i)).map(|r| g.time - r.seen_at).unwrap_or(0.0))
+}
+
+/// So many seconds in the words of a man with a watch: "40 s", "3 min", "1.9 h".
+fn span(secs: f64) -> String {
+    match secs {
+        s if s < 90.0 => format!("{s:.0} s"),
+        s if s < 5400.0 => format!("{:.0} min", s / 60.0),
+        s => format!("{:.1} h", s / 3600.0),
+    }
 }
 
 /// The status strip's rows: conning (time, heading, speed, the wind on her), the weather, the orders.
@@ -775,6 +784,12 @@ pub fn look_at(g: &Game, p: Pos) -> Vec<(String, Rgb)> {
             if let Some(person) = you.people.iter().find(|q| q.thing == Some(id)) {
                 out.push((format!("{} - {}", person.name(), person.role.name()), Rgb(236, 222, 180)));
                 out.push((format!("  {}", person.story()), Rgb(150, 150, 160)));
+                // What he feels, and at what: "afraid (gunfire), at ease (a full belly)".
+                let told = feelings(you, person);
+                if let Some(first) = told.first() {
+                    let line: Vec<String> = told.iter().map(|e| format!("{} ({})", e.word, e.why)).collect();
+                    out.push((format!("  {}", line.join(", ")), first.nature.colour));
+                }
             }
             out.extend(scene.life.describe(&scene.things, id));
         }
@@ -804,6 +819,22 @@ fn health(ship: &Ship, id: Option<ThingId>) -> (String, Rgb) {
     }
 }
 
+/// The balance of what a man feels (`Mood::spirits`) that puts him in good spirits or in low ones.
+const LIFTED: f32 = 0.06;
+
+/// What a man on his feet feels, the strongest first (PSY-03): of the dead and the senseless there is
+/// nothing to tell.
+fn feelings(ship: &Ship, p: &Person) -> Vec<mood::Told> {
+    if ship.able(p) { p.mood.told(&p.character()) } else { Vec::new() }
+}
+
+/// How a man is, for the roster: what ails him, or if he is fit what he feels, once it is plain to see.
+fn condition(ship: &Ship, p: &Person) -> (String, Rgb) {
+    let (state, c) = health(ship, p.thing);
+    let plain = feelings(ship, p).into_iter().next().filter(|e| state == "fit" && e.much >= mood::PLAIN);
+    plain.map_or((state, c), |e| (e.word.into(), e.nature.colour))
+}
+
 fn draw_crew(f: &mut Frame, g: &Game, ui: &mut Ui, r: Rect) {
     let t = ui.theme;
     let you = g.you();
@@ -815,20 +846,40 @@ fn draw_crew(f: &mut Frame, g: &Game, ui: &mut Ui, r: Rect) {
         .iter()
         .map(|p| {
             let digits: String = p.skills.iter().map(|s| char::from_digit((s * 9.99) as u32, 10).unwrap_or('9')).collect::<Vec<_>>().chunks(1).map(|c| format!("{} ", c[0])).collect();
-            let (state, sc) = if p.crossed.is_some() { ("across".to_string(), Rgb(150, 170, 220)) } else if p.home.is_some() { let (s, c) = health(you, p.thing); (format!("{s}, foreign"), c) } else { health(you, p.thing) };
+            let (state, sc) = if p.crossed.is_some() { ("across".to_string(), Rgb(150, 170, 220)) } else if p.home.is_some() { let (s, c) = health(you, p.thing); (format!("{s}, foreign"), c) } else { condition(you, p) };
             vec![(p.name(), t.text), (p.role.name().to_string(), p.role.colour()), (state, sc), (digits, t.dim)]
         })
         .collect();
-    let sheet_h = (r.h * 2 / 5).clamp(4, 14);
+    let sheet_h = (r.h / 2).clamp(4, 16);
     ui.crew.draw(f, Rect::new(r.x, r.y + 1, r.w, r.h - 1 - sheet_h), &header, &rows, &t);
     // The selected man's sheet.
     let sel = ui.crew.list.selected.min(you.people.len().saturating_sub(1));
     if let Some(p) = you.people.get(sel) {
-        let y = r.bottom() - sheet_h;
-        let mut lines: Vec<(String, Rgb)> = vec![
-            (format!("{} \"{}\", {}", p.name(), p.meaning, p.role.name()), t.title),
-            (format!("{}. Brave {:.0}%, steady {:.0}%.", p.story(), p.bravery * 100.0, p.discipline * 100.0), t.dim),
-        ];
+        let mut y = r.bottom() - sheet_h;
+        // Who he is and what he feels: each feeling, how strong it is, what he puts it down to and how long
+        // it has to run if nothing stirs it again (PSY-03).
+        let told = feelings(you, p);
+        let spirits = match p.mood.spirits() {
+            _ if told.is_empty() => "",
+            s if s < -LIFTED => ", in low spirits",
+            s if s > LIFTED => ", in good spirits",
+            _ => "",
+        };
+        for l in ui::wrap(&format!("{} \"{}\", {}{spirits}", p.name(), p.meaning, p.role.name()), r.w.max(8) as usize) {
+            f.text_clip(r.x, y, r.w, &l, t.title, t.bg);
+            y += 1;
+        }
+        for e in told.iter().take((sheet_h / 3) as usize) {
+            f.text_clip(r.x + 1, y, 10, e.word, e.nature.colour, t.bg);
+            ui::bar(f, r.x + 11, y, 10, e.much, e.nature.colour, t.bg);
+            f.text_clip(r.x + 22, y, r.w - 22, &format!("{:>3.0}%  {}, gone in {}", e.much * 100.0, e.why, span(e.lasts as f64)), t.text, t.bg);
+            y += 1;
+        }
+        if told.is_empty() && you.able(p) {
+            f.text_clip(r.x + 1, y, r.w - 1, "nothing much on his mind", t.dim, t.bg);
+            y += 1;
+        }
+        let mut lines: Vec<(String, Rgb)> = vec![(format!("{}. Brave {:.0}%, steady {:.0}%.", p.story(), p.bravery * 100.0, p.discipline * 100.0), t.dim)];
         let best: Vec<String> = {
             let mut s: Vec<(usize, f32)> = p.skills.iter().copied().enumerate().collect();
             s.sort_by(|a, b| b.1.total_cmp(&a.1));
@@ -848,16 +899,16 @@ fn draw_crew(f: &mut Frame, g: &Game, ui: &mut Ui, r: Rect) {
             ties += &format!("; hates {h}");
         }
         lines.push((ties, t.text));
-        // His mind as far as it is simulated: why he serves, his temper, his fear now (CRW-11..13, PSY-02).
+        // Why he serves, and the rest of his character (CRW-11..13).
         let cause = match p.allegiance.cause { crate::crew::Cause::Service => "serves by calling", crate::crew::Cause::Pay => "serves for pay", crate::crew::Cause::Pressed => "pressed", crate::crew::Cause::Stranger => "a stranger serving" };
         let tr = &p.traits;
         lines.push((format!("{cause}; holds to captain {:.0}%, ship {:.0}%. Sociable {:.0}%, temper {:.0}%, honest {:.0}%, cheerful {:.0}%, resilient {:.0}%", p.allegiance.captain * 100.0, p.allegiance.ship * 100.0, tr.sociability * 100.0, tr.temper * 100.0, tr.honesty * 100.0, tr.optimism * 100.0, tr.resilience * 100.0), t.dim));
-        let pulse = you.pulse(p).map(|b| format!("pulse {b}")).unwrap_or_else(|| "no pulse".into());
-        let mut now = format!("Fear {:.0}%, {pulse}; craves drink {:.0}%, tobacco {:.0}%", p.fear * 100.0, p.cravings.drink * 100.0, p.cravings.tobacco * 100.0);
+        let pulse = you.pulse(p).map(|b| format!("Pulse {b}")).unwrap_or_else(|| "No pulse".into());
+        let mut now = format!("{pulse}; craves drink {:.0}%, tobacco {:.0}%", p.cravings.drink * 100.0, p.cravings.tobacco * 100.0);
         if p.lost.any() {
             now += &format!("; has lost {} hand(s), {} foot/feet, {} eye(s)", p.lost.hands, p.lost.feet, p.lost.eyes);
         }
-        lines.push((now, if p.fear > 0.3 { t.warn } else { t.dim }));
+        lines.push((now, t.dim));
         lines.extend(needs_line(you, p).map(|(s, bad)| (s, if bad { t.warn } else { t.dim })));
         if let Some(id) = p.thing {
             let mut d = you.craft.scene.life.describe(&you.craft.scene.things, id);
@@ -865,7 +916,7 @@ fn draw_crew(f: &mut Frame, g: &Game, ui: &mut Ui, r: Rect) {
             lines.extend(d.into_iter().skip(1));
         }
         let lines: Vec<(String, Rgb)> = lines.into_iter().flat_map(|(s, c)| ui::wrap(&s, r.w.max(8) as usize).into_iter().map(move |l| (l, c))).collect();
-        for (k, (s, c)) in lines.iter().take(sheet_h as usize).enumerate() {
+        for (k, (s, c)) in lines.iter().take((r.bottom() - y) as usize).enumerate() {
             f.text_clip(r.x, y + k as i32, r.w, s, *c, t.bg);
         }
     }
@@ -873,7 +924,7 @@ fn draw_crew(f: &mut Frame, g: &Game, ui: &mut Ui, r: Rect) {
 
 /// How hungry, thirsty and tired a man is, and when he last ate; and whether he is in want (LIF-09):
 /// "Hunger 12%, thirst 20%, tired 31%; had his dinner at 12:08". None for one who is not embarked.
-pub fn needs_line(ship: &Ship, p: &crate::crew::Person) -> Option<(String, bool)> {
+pub fn needs_line(ship: &Ship, p: &Person) -> Option<(String, bool)> {
     let n = &p.thing.and_then(|id| ship.craft.scene.life.get(id)).filter(|c| c.alive)?.needs;
     let ate = p.ate.map(|a| {
         let part = if a.share < 0.95 { format!("{:.0}% of ", a.share * 100.0) } else { String::new() };

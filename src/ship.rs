@@ -13,6 +13,7 @@ use crate::drill::{self, GunState, Store, DRILL, READY};
 use crate::fall::{self, Splash};
 use crate::hull::{self, GunSlot, Kinds, Layout};
 use crate::mess::{self, Mess};
+use crate::mood::Event;
 use crate::rigging::{self, Gave, Rigging};
 use crate::signals::{self, Flying, Hoisting, Reading, Request};
 use crate::squall::Coming;
@@ -706,7 +707,21 @@ impl Ship {
             self.drill(dt, mark);
         }
         self.fire(dt, sea, mark, &mut fired);
+        if !fired.is_empty() {
+            // The sound of their own guns does her people good.
+            self.appraise(Event::Broadside, 2.0 * fired.len() as f32 / self.guns.len() as f32);
+        }
         fired
+    }
+
+    /// Something happens that all her own people take in, each by his character (PSY-04): not the dead,
+    /// nor men of another ship who are aboard her.
+    pub fn appraise(&mut self, event: Event, weight: f32) {
+        for i in 0..self.people.len() {
+            if self.people[i].home.is_none() && self.alive(&self.people[i]) {
+                self.people[i].appraise(event, weight);
+            }
+        }
     }
 
     /// A report of `loud` at sea-space (`x`, `y`) frightens her men within
@@ -714,20 +729,19 @@ impl Ship {
     /// taken to the near side of her, a quarter of her length from her middle.
     pub fn hear_bang(&mut self, x: f32, y: f32, loud: f32) {
         let d = ((self.craft.x - x).hypot(self.craft.y - y) - 0.25 * self.craft.length).max(0.0);
-        if d >= crew::FEAR_RANGE {
+        let weight = crew::reaches(d, loud);
+        if weight <= 0.0 {
             return;
         }
         for p in self.people.iter_mut().filter(|p| p.crossed.is_none()) {
-            p.fear = (p.fear + crew::fright(p, d, loud)).min(1.0);
+            p.appraise(Event::Gunfire, weight);
         }
     }
 
-    /// Her people's fear. Their fear fades as the guns fall quiet.
+    /// What her people feel fades: their fear as the guns fall quiet, and the rest in its own time (PSY-03).
     fn settle_nerves(&mut self, dt: f32) {
         for p in self.people.iter_mut() {
-            if p.fear > 0.0 {
-                p.fear = crew::fear_after(p, dt);
-            }
+            p.settle(dt);
         }
     }
 
@@ -735,7 +749,7 @@ impl Ship {
     pub fn dread(&self) -> f32 {
         let (mut sum, mut n) = (0.0, 0);
         for p in self.people.iter().filter(|p| self.able(p)) {
-            sum += p.fear;
+            sum += p.fear();
             n += 1;
         }
         sum / n.max(1) as f32

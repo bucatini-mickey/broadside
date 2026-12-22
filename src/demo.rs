@@ -95,6 +95,7 @@ impl Demo {
             Demo::Combat => &[
                 "DEMO. Your first lieutenant has the deck and fights her (L: you take it).",
                 "Look at: the gun crews on the ship pane working the nine-step drill (ORDERS, 3: each gun's step).",
+                "Look at: CREW (2): the list says who is afraid. up/down picks a man: his sheet has what he feels, why, and how long it will last him. The brave take it better than the timid.",
                 "Look at: the chart, her line of fire (+) and the fall of shot called in the log (over, short, to the left).",
                 "Look at: the strip under the chart: the wind drifts and gusts (a puff, a lull) and now and then comes round; the log says when.",
                 "Try: p asks a gun captain where his shot would fall; t takes up the glass, Tab holds her; space pauses; . faster.",
@@ -112,7 +113,7 @@ impl Demo {
             ],
             Demo::Crew => &[
                 "DEMO. A frigate on passage. The CREW panel (2) lists every man: role, state, fifteen skills (0-9).",
-                "Look at: up/down picks a man; his sheet shows his watch, gun, mess, friend, grudges, temper, fear and pulse. Enter finds him aboard.",
+                "Look at: up/down picks a man; his sheet shows what he feels and why (nothing much, until he has had his dinner), his watch, gun, mess, friend, grudges, temper and pulse. Enter finds him aboard.",
                 "At noon (12:00) the watch changes: the watch below turns out of the hammocks and the other goes below to its dinner (PgDn: the gundeck).",
                 "Try: b beats to quarters and every man runs to his station; PgUp/PgDn levels; l to look at anything; m to walk the decks as the captain.",
             ],
@@ -142,7 +143,7 @@ impl Demo {
             Demo::Dinner => &[
                 "DEMO. A brig on passage. You are looking at her orlop, the deck under the open one, where her people sleep and mess. At noon hands are piped to dinner.",
                 "Look at: the tables are slung and the watch below sits down to them by messes, the officers aft in the cabin. PgUp: the other watch has the deck. At half past twelve they change over.",
-                "Look at: SHIP (5) has what is in the hold and for how many days. PgDn twice shows the casks: l and the arrows look into one, and say what is left in it. CREW (2) has every man's hunger and thirst, and when he last ate.",
+                "Look at: SHIP (5) has what is in the hold and for how many days. PgDn twice shows the casks: l and the arrows look into one, and say what is left in it. CREW (2) has every man's hunger and thirst, when he last ate, and how content it has left him.",
                 "Try: b in the middle of dinner. The tables are struck down, every man runs to his station, and dinner waits until you stand down (b again). Press . to speed time up.",
             ],
         }

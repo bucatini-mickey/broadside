@@ -6,8 +6,8 @@
 //! and the cook have it where they are, and so has a man too hurt to walk. When he eats, his
 //! allowance is drawn from the casks in the hold (`stores`): so much salt beef from the one that is
 //! broached, so much biscuit from the bag that is open, and water for the coppers and to drink. What
-//! he has eaten and drunk is what comes off his hunger and thirst. If there is not enough for
-//! everybody, everybody has the less, alike.
+//! he has eaten and drunk is what comes off his hunger and thirst, and he is the better content for it
+//! for half an hour (`mood`). If there is not enough for everybody, everybody has the less, alike.
 //!
 //! Between meals a thirsty man goes to the scuttlebutt, the cask of water by the mainmast that is
 //! filled each morning, and dips himself half a litre; at quarters it is brought to him.
@@ -26,6 +26,7 @@
 use crate::crew::{self, Role};
 use crate::hull::MessTable;
 use crate::melee;
+use crate::mood::Event;
 use crate::ship::{Note, Ship};
 use crate::stores::{Goods, Stores, VICTUALS};
 use crate::weather::clock;
@@ -500,6 +501,7 @@ fn eat(ship: &mut Ship, i: usize, on: &Sitting, now: f64) {
         c.mind.asleep = false;
     }
     ship.people[i].ate = Some(Ate { meal: on.meal, at: now, share: on.share });
+    ship.people[i].appraise(Event::Fed, on.share);
 }
 
 /// The purser on what is running low, once at a week and once at three days.
