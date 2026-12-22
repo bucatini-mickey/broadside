@@ -9,9 +9,8 @@
 //! cell of her grid is a cubic metre, which is what one butt of water takes up, so the hold is as
 //! full as it looks.
 //!
-//! What draws on them: meals and the scuttlebutt (`mess`), and the guns (`Ship::drill`), which take
-//! each cartridge by its weight and each ball by its weight of metal. Rum is stowed and counted, but
-//! nobody is served any yet (LIF-07).
+//! What draws on them: meals, grog and the scuttlebutt (`mess`), and the guns (`Ship::drill`), which take
+//! each cartridge by its weight and each ball by its weight of metal.
 //!
 //! Engine-general (noted for Tachyon, not built): a thing with contents. The engine's things have a
 //! kind and a name and no more, so what is in them is kept here, by the thing's handle.
@@ -227,11 +226,10 @@ impl Stores {
         got
     }
 
-    /// Fill the scuttlebutt from the hold, up to a day's drinking for this many people. Returns what
-    /// went into it.
-    pub fn fill_scuttlebutt(&mut self, things: &mut Things, mouths: usize) -> f32 {
+    /// Fill the scuttlebutt from the hold, up to so many litres. Returns what went into it.
+    pub fn fill_scuttlebutt(&mut self, things: &mut Things, litres: f32) -> f32 {
         let Some(mut butt) = self.scuttlebutt.take() else { return 0.0 };
-        let want = (AT_THE_BUTT * mouths as f32).min(butt.holds) - butt.left;
+        let want = litres.min(butt.holds) - butt.left;
         let got = if want > 0.0 { self.draw(things, Goods::Water, want) } else { 0.0 };
         butt.left += got;
         if let Some(t) = things.get_mut(butt.thing).filter(|_| !butt.empty()) {

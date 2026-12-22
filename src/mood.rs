@@ -13,15 +13,15 @@
 //! will to fight (PSY-02). A ship's morale is to be made of the balance of them all, [`Mood::spirits`]
 //! (PSY-06).
 //!
-//! What feeds them so far: gunfire near him (`Ship::hear_bang`), his own ship's guns (`Ship::step`)
-//! and his meals (`mess`). The other rows of [`EVENTS`] are the old game's, and wait for something to
-//! call them (PSY-05): that is one line, `Person::appraise` for one man or `Ship::appraise` for all her
-//! people.
+//! What feeds them so far: gunfire near him (`Ship::hear_bang`), his own ship's guns (`Ship::step`), and
+//! his meals, his grog and short commons (`mess`). The other rows of [`EVENTS`] are the old game's, and
+//! wait for something to call them (PSY-05): that is one line, `Person::appraise` for one man or
+//! `Ship::appraise` for all her people.
 //!
 //! A stand-in. Nothing here is naval but the words of [`EVENTS`], and it belongs on the engine's `Mind`
-//! (`docs/STATUS.md`, "For Tachyon"). The game touches it in three places: `Person` (`character`,
-//! `appraise`, `fear`, `settle`), the CREW sheet ([`Mood::told`], [`Mood::spirits`]) and signal 12
-//! ([`Mood::ease`]). With a mood in the engine those are what changes, and the two tables are what stays.
+//! (`docs/STATUS.md`, "For Tachyon"). The game touches it in four places: `Person` (`character`,
+//! `appraise`, `fear`, `settle`), the CREW sheet ([`Mood::told`], [`Mood::spirits`]), signal 12
+//! ([`Mood::ease`]) and `mess::grumble` (how fast anger fades). With a mood in the engine those are what changes, and the two tables are what stays.
 
 use tachyon::prelude::Rgb;
 
@@ -100,9 +100,12 @@ pub enum Event {
     Broadside,
     /// Her shot strikes home.
     ShotHome,
+    /// His grog, by the rum in it (a quarter of a pint is 1) and by how much he wanted it.
     Grog,
-    /// A meal, by how much of his allowance he had.
+    /// A meal, if he had enough of it.
     Fed,
+    /// A meal he had not enough of, or that had no grog to it (`mess::minds`): then, and for as long as it
+    /// is not made good.
     ShortCommons,
     /// Ten minutes in the rain.
     Soaked,
@@ -181,6 +184,7 @@ pub struct Told {
     pub nature: &'static Nature,
     pub much: f32,
     pub word: &'static str,
+    pub event: Option<Event>,
     pub why: &'static str,
     /// Seconds until nobody would notice it any more, if nothing stirs it again.
     pub lasts: f32,
@@ -248,6 +252,7 @@ impl Mood {
                 nature: n,
                 much: f.much,
                 word: n.words[(f.much >= PLAIN) as usize + (f.much >= STRONG) as usize],
+                event: f.why[0].0,
                 why: f.why[0].0.map_or("", |e| e.row().why),
                 lasts: (n.fades)(who) * (f.much / NOTICED).ln(),
             })

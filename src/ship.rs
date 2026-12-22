@@ -75,6 +75,10 @@ pub struct Orders {
     pub heave_to: bool,
     /// A signal to make: a hand is found to bend it on and hoist it (SIG-02).
     pub signal: Option<Request>,
+    /// Two thirds of everything to be served out to the people, from the next meal until it is countermanded;
+    /// and the mainbrace to be spliced, once (LIF-08, `mess`).
+    pub short_allowance: bool,
+    pub mainbrace: bool,
 }
 
 /// Something that happened aboard, for the log.
@@ -221,7 +225,7 @@ impl Ship {
             crew_kinds,
             people: Vec::new(),
             guns,
-            orders: Orders { course: Some(heading), sail: 0.75, quarters: false, fire: Fire::Hold, target: None, cut_free: false, boarders_away: false, heave_to: false, signal: None },
+            orders: Orders { course: Some(heading), sail: 0.75, quarters: false, fire: Fire::Hold, target: None, cut_free: false, boarders_away: false, heave_to: false, signal: None, short_allowance: false, mainbrace: false },
             set: 0.75,
             rigging: Rigging::new(class, seed),
             gave: Vec::new(),

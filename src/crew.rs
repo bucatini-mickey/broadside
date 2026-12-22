@@ -7,7 +7,7 @@
 //! large ships (the rest are counted, not simulated, until needed).
 
 use crate::melee::{Arms, Fray, Weapon};
-use crate::mess::{Ate, Errand};
+use crate::mess::{Ate, Errand, Tot};
 use crate::mood::{Character, Event, Feeling, Mood};
 use tachyon::lang::Culture;
 use tachyon::life::species;
@@ -171,9 +171,10 @@ pub struct Person {
     pub lost: Losses,
     /// What he feels now, and why: fear is one of his feelings (`mood`).
     pub mood: Mood,
-    /// The last meal he had (`mess`).
+    /// The last meal he had, and his last grog (`mess`).
     pub ate: Option<Ate>,
-    /// He is off to the scuttlebutt for a drink of water (`mess`).
+    pub tot: Option<Tot>,
+    /// He is off for a drink, at the scuttlebutt or the grog tub (`mess`).
     pub errand: Option<Errand>,
 }
 
@@ -216,7 +217,8 @@ pub struct Allegiance {
     pub ship: f32,
 }
 
-/// Cravings: 0 is none, 1 cannot go without.
+/// Cravings: 0 is none, 1 cannot go without. How much he wants a drink at any time is
+/// `mess::wants_drink`; nothing meets the want of tobacco yet.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Cravings {
     pub drink: f32,
@@ -571,6 +573,7 @@ fn person(culture: &Culture, bg: &Background, rng: &mut Rng) -> Person {
         lost: Losses::default(),
         mood: Mood::default(),
         ate: None,
+        tot: None,
         errand: None,
     };
     me.nickname = nickname(&me);

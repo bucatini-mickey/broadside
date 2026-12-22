@@ -15,7 +15,8 @@
 //! `--hour <0..24>` begins a scenario at that hour instead of ten in the forenoon (`--hour 11.95`: just
 //! before the people's dinner); a bench in which a meal was served ends with what is left in the holds.
 //! `--panel crew --man <n>` snapshots the sheet of the `n`th man of the roll. `--parallax` turns on
-//! the ship pane's parallax view (`P` in the game), headless or not.
+//! the ship pane's parallax view (`P` in the game), headless or not. `--short` puts your people on
+//! two-thirds allowance and `--splice` splices the mainbrace as a bench or a snapshot begins (`r`, `G`).
 
 
 use broadside::game::{Game as World_, Scenario, SECS};
@@ -64,7 +65,7 @@ struct App {
 
 fn main_menu() -> Menu {
     Menu::new(vec![
-        ("Demos: start here".into(), "Combat, boarding, a 74's lower gundeck, the ship and her people, a squadron by signal, the glass, fog, a squall, dinner at noon, her masts and sails in depth: each set up so something happens at once, and the log says what to look at.".into()),
+        ("Demos: start here".into(), "Combat, boarding, a 74's lower gundeck, the ship and her people, a squadron by signal, the glass, fog, a squall, dinner and grog at noon, her masts and sails in depth: each set up so something happens at once, and the log says what to look at.".into()),
         ("Single action: brig against brig".into(), "Two 14-gun brigs off an island, a fresh breeze from the southward that will not stay there. Beat to quarters, close her, and fight her guns with yours.".into()),
         ("Frigate duel".into(), "Two 38-gun frigates, 284 men apiece: the classic single-ship action of the age.".into()),
         ("Against the odds".into(), "Your 18-gun sloop against a brig and a cutter that mean to take you between them.".into()),
@@ -253,6 +254,8 @@ impl App {
             Key::Char('w') => you.orders.sail = (you.orders.sail + 0.25).min(1.0),
             Key::Char('s') => you.orders.sail = (you.orders.sail - 0.25).max(0.0),
             Key::Char('b') => you.orders.quarters = !you.orders.quarters,
+            Key::Char('r') => ui.message = mess::order_allowance(you),
+            Key::Char('G') => ui.message = mess::order_mainbrace(you),
             Key::Char('f') => {
                 you.orders.fire = if you.orders.fire == Fire::AtWill { Fire::Hold } else { Fire::AtWill };
                 if you.orders.target.is_none() {
@@ -474,6 +477,12 @@ fn steady_wind(g: &mut World_) {
     }
 }
 
+/// `--short` and `--splice`: your people on two-thirds allowance, and the mainbrace spliced, from the first.
+fn orders_to_the_purser(g: &mut World_, short: bool, splice: bool) {
+    let you = &mut g.ships[0].orders;
+    (you.short_allowance, you.mainbrace) = (short, splice);
+}
+
 /// `--squall`: one that blows a gale, two miles long, its front a mile and a half to windward of you.
 fn squall_to_windward(g: &mut World_) {
     let you = (g.ships[0].craft.x, g.ships[0].craft.y);
@@ -519,6 +528,7 @@ fn main() -> io::Result<()> {
         if let Some(sail) = arg("--sail").and_then(|s| s.parse::<f32>().ok()) {
             g.ships[0].orders.sail = sail.clamp(0.0, 1.0);
         }
+        orders_to_the_purser(&mut g, flag("--short"), flag("--splice"));
         if flag("--alongside") {
             // Set the first two ships rail to rail, closing slowly, so they foul (for watching boarding headless).
             let (x, y) = (g.ships[0].craft.x, g.ships[0].craft.y);
@@ -572,7 +582,7 @@ fn main() -> io::Result<()> {
         }
         // The meals her people have had, and what is left in the hold (LIF-05, SHP-11).
         for s in g.ships.iter().filter(|s| s.mess.served + s.mess.missed > 0) {
-            let days: Vec<String> = stores::VICTUALS.iter().map(|&v| format!("{} {:.1}", v.name(), s.stores.days(v, mess::mouths(s)))).collect();
+            let days: Vec<String> = stores::VICTUALS.iter().map(|&v| format!("{} {:.1}", v.name(), mess::days(s, v))).collect();
             println!("  mess: the {} {} meals served, {} missed; days left: {}", s.name, s.mess.served, s.mess.missed, days.join(", "));
         }
         // The wind: how it began, how it is now, the shifts so far and the next (ENV-01, ENV-08).
@@ -629,6 +639,7 @@ fn main() -> io::Result<()> {
         if let Some(number) = arg("--signal").and_then(|s| s.parse::<u8>().ok()) {
             g.ships[0].orders.signal = Some(Request { number, to: Addressee::Squadron, reply: false });
         }
+        orders_to_the_purser(&mut g, flag("--short"), flag("--splice"));
         if flag("--quarters") {
             g.ships[0].orders.quarters = true;
             g.ships[0].orders.target = Some(1).filter(|_| g.ships.len() > 1);
@@ -706,4 +717,37 @@ fn main() -> io::Result<()> {
         app.start_demo(d);
     }
     tachyon::app::run(&mut app, 60)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tachyon::app::Game;
+
+    /// `r` and `G` (LIF-08) give their orders whatever you are about, and are taken by nothing else.
+    #[test]
+    fn r_and_shift_g_reach_the_purser_in_every_mode_and_panel() {
+        let mut app = App::new(1805);
+        app.start_demo(Demo::Dinner);
+        let press = |app: &mut App, c: char| {
+            app.on_key(KeyEvent::plain(Key::Char(c)));
+            let orders = &mut app.game.as_mut().unwrap().ships[0].orders;
+            (orders.short_allowance, std::mem::take(&mut orders.mainbrace), app.ui.as_ref().unwrap().message.clone())
+        };
+        for mode in [Mode::Command, Mode::Walk, Mode::Look, Mode::Glass] {
+            for n in '1'..='6' {
+                let ui = app.ui.as_mut().unwrap();
+                (ui.mode, ui.panel) = (mode, Panel::on_key(n).unwrap());
+                let (short, _, said) = press(&mut app, 'r');
+                assert!(short && said.starts_with("Two-thirds allowance"), "{mode:?}, panel {n}: {said}");
+                let (short, splice, said) = press(&mut app, 'r');
+                assert!(!short && !splice && said.starts_with("The full allowance again"), "{mode:?}, panel {n}: {said}");
+                let (short, splice, said) = press(&mut app, 'G');
+                assert!(!short && splice && said.starts_with("Splice the mainbrace"), "{mode:?}, panel {n}: {said}");
+                assert_eq!(app.ui.as_ref().unwrap().mode, mode);
+            }
+        }
+        // And the KEYS panel has them.
+        assert!(screen::KEYS.iter().any(|k| k.0 == "r G"));
+    }
 }

@@ -170,13 +170,14 @@ fn dinner_is_eaten_by_watches_at_the_tables_out_of_the_casks() {
             Goods::Beef => 2.0,
             Goods::Biscuit => 1.0 / 3.0,
             Goods::Water => 1.75,
+            Goods::Rum => 0.25,
             _ => 0.0,
         };
         assert!((was - now - each * men).abs() < 0.5, "{}: {:.1} gone, and {:.1} eaten", w.name, was - now, each * men);
     }
     // From one cask after another: two hundred and forty-two pounds of beef is most of one, broached.
     assert_eq!(a.s.stores.count(Goods::Beef).1, 1);
-    assert_eq!((a.said("Hands to dinner: salt beef and biscuit. The starboard watch goes first."), a.said("Dinner is over")), (1, 1));
+    assert_eq!((a.said("Hands to dinner: salt beef, biscuit and grog. The starboard watch goes first."), a.said("Dinner is over")), (1, 1));
 }
 
 #[test]
@@ -208,7 +209,7 @@ fn a_day_aboard_leaves_nobody_hungry_or_parched() {
     assert!(butt > 0.15 * men, "{butt:.1} l went to fill the scuttlebutt");
     assert!((gone(Goods::Biscuit) - men).abs() < 0.5, "a pound of biscuit a man");
     assert!((gone(Goods::Oatmeal) - men * 3.0 / 7.0).abs() < 0.5 && (gone(Goods::Cheese) - men / 7.0).abs() < 0.5);
-    assert_eq!(gone(Goods::Rum), 0.0, "no grog is served yet");
+    assert!((gone(Goods::Rum) - 0.5 * men).abs() < 0.01, "half a pint of rum a man, with dinner and supper: {:.2}", gone(Goods::Rum));
 }
 
 #[test]
@@ -219,11 +220,11 @@ fn dinner_waits_while_she_is_at_quarters() {
     a.run(20.0);
     assert!(a.s.mess.on.is_none() && fed(&a.s, Meal::Dinner) == 0 && left(&a.s) == before, "nothing is served at quarters");
     assert_eq!(a.said("It is time for dinner, and the people are at quarters: it must wait."), 1, "and it is said once");
-    assert_eq!(mess::report(&a.s), "Dinner at 12:00: salt beef and biscuit, but it waits: the people are at quarters.");
+    assert_eq!(mess::report(&a.s), "Dinner at 12:00: salt beef, biscuit and grog, but it waits: the people are at quarters.");
     // They stand down, and are piped to it.
     a.s.orders.quarters = false;
     a.run(33.0);
-    assert_eq!(a.said("Hands to dinner, late, at 12:18: salt beef and biscuit."), 1);
+    assert_eq!(a.said("Hands to dinner, late, at 12:18: salt beef, biscuit and grog."), 1);
     let first = fed(&a.s, Meal::Dinner);
     assert!(first > 30 && a.s.mess.at_table().is_some_and(|m| m.second), "{first} fed in the first half hour");
     // The drum in the middle of it: the tables are struck down, and every man goes to his gun.
@@ -410,11 +411,11 @@ fn the_panels_tell_what_is_in_the_hold_and_in_a_cask_and_how_a_man_does() {
     let r = report(&g);
     assert!(r[0].contains("In the hold") && r[0].contains("(scuttlebutt 56 l)"), "{r:?}");
     assert!(r.iter().any(|l| l.contains("water") && l.contains("20,250 l") && l.contains("60")), "{r:?}");
-    assert_eq!(r.last().unwrap().trim(), "Dinner at 12:00: salt beef and biscuit.");
+    assert_eq!(r.last().unwrap().trim(), "Dinner at 12:00: salt beef, biscuit and grog.");
     for _ in 0..(14.0 * 60.0 / SECS) as usize {
         g.tick();
     }
-    assert_eq!(report(&g).last().unwrap().trim(), "At dinner until 12:30: the starboard watch. Salt beef and biscuit.");
+    assert_eq!(report(&g).last().unwrap().trim(), "At dinner until 12:30: the starboard watch. Salt beef, biscuit and grog.");
     let s = &g.ships[0];
     assert_eq!(mess::words(s).as_deref(), Some("at dinner"));
     // The cask that is broached, under the look cursor; and a stack of bags.
@@ -428,7 +429,7 @@ fn the_panels_tell_what_is_in_the_hold_and_in_a_cask_and_how_a_man_does() {
     // A man who has eaten, on his sheet.
     let p = s.people.iter().find(|p| p.ate.is_some()).unwrap();
     let (line, want) = screen::needs_line(s, p).unwrap();
-    assert!(line.starts_with("Hunger ") && line.contains("; had his dinner at 12:") && !want, "{line}");
+    assert!(line.starts_with("Hunger ") && line.contains("; had his dinner and his grog at 12:") && !want, "{line}");
 }
 
 #[test]

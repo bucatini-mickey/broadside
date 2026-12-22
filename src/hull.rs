@@ -83,8 +83,9 @@ pub struct Layout {
     pub berths: Vec<Pos>,
     /// Where the mess tables are slung at meals, forward to aft.
     pub tables: Vec<MessTable>,
-    /// Where the scuttlebutt stands on deck.
+    /// Where the scuttlebutt stands on deck, and the grog tub when the mainbrace is spliced.
     pub scuttlebutt: Pos,
+    pub tub: Pos,
     /// The captain's cabin, wardroom, cockpit, galley and sick berth (`rooms`).
     pub rooms: Vec<Room>,
     pub hatches: Vec<(i32, i32)>,
@@ -126,6 +127,8 @@ pub struct Kinds {
     pub table: KindId,
     pub dip: KindId,
     pub man: KindId,
+    /// The tub the grog is served from when the mainbrace is spliced.
+    pub tub: KindId,
 }
 
 pub fn register(things: &mut Things) -> Kinds {
@@ -141,6 +144,7 @@ pub fn register(things: &mut Things) -> Kinds {
         table: things.add_kind(ThingKind::new("mess table", 'T', Rgb(214, 150, 84), Layer::Furniture)),
         dip: things.add_kind(ThingKind::new("purser's dip", '\'', Rgb(255, 210, 120), Layer::Item).light(Rgb(190, 146, 84), true).flame(Flame::Sheltered)),
         man: things.add_kind(ThingKind::new("seaman", 'o', Rgb(220, 210, 190), Layer::Creature)),
+        tub: things.add_kind(ThingKind::new("grog tub", 'U', Rgb(236, 150, 60), Layer::Furniture)),
     }
 }
 
@@ -208,11 +212,12 @@ fn mess_tables(l: &Layout, world: &World, things: &Things) -> Vec<MessTable> {
     v
 }
 
-/// A clear place on deck near the mainmast that is nobody's station, for the scuttlebutt.
+/// A clear place on deck near the mainmast that is nobody's station, for the scuttlebutt; and another, for
+/// the grog tub.
 fn by_the_mainmast(l: &Layout, world: &World, things: &Things) -> Pos {
     let Some(&mast) = l.masts.get(1).or(l.masts.first()) else { return l.captain };
     let posts: Vec<Pos> = l.topmen.iter().chain(&l.waist).chain(&l.marines).chain(&l.officers).copied().chain(l.guns.iter().flat_map(|g| g.crew.iter().copied())).collect();
-    let mut near: Vec<Pos> = (-4..=4).flat_map(|dy| (-4..=4).map(move |dx| mast.offset(dx, dy, 0))).filter(|&p| world.tile(p) == Tile::Floor && !things.has_any_at(p)).collect();
+    let mut near: Vec<Pos> = (-4..=4).flat_map(|dy| (-4..=4).map(move |dx| mast.offset(dx, dy, 0))).filter(|&p| world.tile(p) == Tile::Floor && !things.has_any_at(p) && p != l.scuttlebutt).collect();
     near.sort_by_key(|p| (posts.contains(p), (p.x - mast.x).pow(2) + (p.y - mast.y).pow(2), p.y, p.x));
     near.first().copied().unwrap_or(mast.offset(0, 1, 0))
 }
@@ -421,6 +426,7 @@ pub fn build(class: &ShipClass, x: f32, y: f32, heading: f32, seed: u64) -> Buil
         things.spawn(k.hammock, *p);
     }
     layout.scuttlebutt = by_the_mainmast(&layout, &world, &things);
+    layout.tub = by_the_mainmast(&layout, &world, &things);
     // Lanterns below. (What is stowed in the hold is `stores`.)
     for z in keel + 1..deck_z {
         for s in [0.25, 0.45, 0.65, 0.82] {

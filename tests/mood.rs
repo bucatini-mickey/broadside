@@ -50,19 +50,23 @@ fn content(p: &Person) -> f32 {
 }
 
 #[test]
-fn a_dinner_contents_her_people_the_cheerful_the_most_and_it_wears_off_by_tea_time() {
+fn a_dinner_and_his_grog_content_a_man_the_cheerful_the_most_and_it_wears_off_by_tea_time() {
     let mut a = Alone::new(11.99);
     a.run(60 * 62);
     let now = a.s.craft.scene.clock.seconds();
     assert!(a.s.people.iter().all(|p| p.ate.is_some()), "they have all dined");
     for p in &a.s.people {
-        // As much as such a man makes of a full meal, less what has faded since he had it.
+        // As much as such a man makes of a full meal, and of his grog by how much he wanted it after nineteen
+        // hours without (`tests/grog.rs`), less what has faded since he had them.
         let ate = p.ate.unwrap();
-        let want = 0.22 * ate.share * (0.6 + p.traits.optimism) / 1.1 * (-((now - ate.at) as f32) / 1200.0).exp();
+        let wanted = (p.cravings.drink * 0.12 * ((ate.at + 7.0 * 3600.0) / 3600.0) as f32).min(1.0);
+        let cheer = (0.6 + p.traits.optimism) / 1.1;
+        let had = 1.0 - (1.0 - 0.22 * ate.share * cheer) * (1.0 - 0.38 * (0.5 + wanted) * cheer);
+        let want = had * (-((now - ate.at) as f32) / 1200.0).exp();
         assert!((content(p) - want).abs() < 0.002, "{}: {:.3}, not {want:.3}", p.name(), content(p));
         assert!([Feeling::Fear, Feeling::Anger, Feeling::Grief, Feeling::Pride].iter().all(|&f| p.mood.strength(f) == 0.0), "and nothing else");
     }
-    // As each man put down his spoon: the same beef, and the cheerful made more of it.
+    // As each man put down his cup: the same beef and the same rum, and the cheerful made more of it.
     let at_table = |p: &Person| content(p) * (((now - p.ate.unwrap().at) as f32) / 1200.0).exp();
     let (cheerful, gloomy) = (mean(a.s.people.iter().filter(|p| p.traits.optimism > 0.6), at_table), mean(a.s.people.iter().filter(|p| p.traits.optimism < 0.4), at_table));
     assert!(cheerful > 1.25 * gloomy, "cheerful men {cheerful:.2}, gloomy ones {gloomy:.2}");
@@ -71,7 +75,7 @@ fn a_dinner_contents_her_people_the_cheerful_the_most_and_it_wears_off_by_tea_ti
 }
 
 #[test]
-fn a_dinner_of_nothing_contents_nobody() {
+fn a_dinner_of_nothing_contents_nobody_and_they_are_angry_at_it() {
     let mut a = Alone::new(11.99);
     for g in stores::VICTUALS {
         let n = a.s.stores.left(g);
@@ -79,6 +83,10 @@ fn a_dinner_of_nothing_contents_nobody() {
     }
     a.run(60 * 62);
     assert!(a.s.people.iter().all(|p| p.ate.is_some_and(|m| m.share < 0.01) && content(p) < 0.005));
+    let anger = |p: &Person| p.mood.strength(Feeling::Anger);
+    assert!(a.s.people.iter().all(|p| anger(p) > 0.3), "every man of them");
+    let (hot, mild) = (mean(a.s.people.iter().filter(|p| p.traits.temper > 0.6), anger), mean(a.s.people.iter().filter(|p| p.traits.temper < 0.4), anger));
+    assert!(hot > mild + 0.05, "hot-tempered men {hot:.2}, mild ones {mild:.2}");
 }
 
 #[test]

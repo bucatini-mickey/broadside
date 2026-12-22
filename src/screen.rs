@@ -880,6 +880,19 @@ pub fn conning_line(g: &Game) -> String {
     )
 }
 
+/// What the people are at, and that they are on short allowance: "stood down", "AT QUARTERS", "at dinner,
+/// short allowance", "splicing the mainbrace" (LIF-05, LIF-08).
+pub fn people_line(ship: &Ship) -> String {
+    let at = if ship.orders.quarters { Some("AT QUARTERS".into()) } else { mess::words(ship) };
+    let splicing = ship.mess.splicing.as_ref().map(|_| "splicing the mainbrace".into());
+    let mut line: Vec<String> = [at, splicing].into_iter().flatten().collect();
+    if line.is_empty() {
+        line.push("stood down".into());
+    }
+    line.extend(ship.orders.short_allowance.then(|| "short allowance".into()));
+    line.join(", ")
+}
+
 fn draw_strip(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
     let you = g.you();
     f.fill(r, Cell::new(' ', t.text, Rgb(20, 24, 32)));
@@ -887,7 +900,7 @@ fn draw_strip(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
     f.text_clip(r.x, r.y, r.w, &format!(" {}", conning_line(g)), t.title, bg);
     f.text_clip(r.x, r.y + 1, r.w, &format!(" {}", weather_line(g)), if you.coming.is_some() { t.warn } else { weather::SKY }, bg);
     let course = you.orders.course.map(|c| format!("course {} {:03.0}", points(c), c.rem_euclid(TAU).to_degrees())).unwrap_or("helm lashed".into());
-    let q = if you.orders.quarters { "AT QUARTERS".to_string() } else { mess::words(you).unwrap_or("stood down".into()) };
+    let q = people_line(you);
     let fire = match you.orders.fire {
         Fire::Hold => "hold fire",
         Fire::AtWill => "fire as they bear",
@@ -1028,7 +1041,10 @@ fn draw_crew(f: &mut Frame, g: &Game, ui: &mut Ui, r: Rect) {
         for e in told.iter().take((sheet_h / 3) as usize) {
             f.text_clip(r.x + 1, y, 10, e.word, e.nature.colour, t.bg);
             ui::bar(f, r.x + 11, y, 10, e.much, e.nature.colour, t.bg);
-            f.text_clip(r.x + 22, y, r.w - 22, &format!("{:>3.0}%  {}, gone in {}", e.much * 100.0, e.why, span(e.lasts as f64)), t.text, t.bg);
+            // (Short commons are not got over until they are at an end: LIF-06.)
+            let goes_on = e.event == Some(mood::Event::ShortCommons) && mess::minds(p, g.time) > 0.0;
+            let lasts = if goes_on { "until it is made good".into() } else { format!("gone in {}", span(e.lasts as f64)) };
+            f.text_clip(r.x + 22, y, r.w - 22, &format!("{:>3.0}%  {}, {lasts}", e.much * 100.0, e.why), t.text, t.bg);
             y += 1;
         }
         if told.is_empty() && you.able(p) {
@@ -1078,15 +1094,20 @@ fn draw_crew(f: &mut Frame, g: &Game, ui: &mut Ui, r: Rect) {
     }
 }
 
-/// How hungry, thirsty and tired a man is, and when he last ate; and whether he is in want (LIF-09):
-/// "Hunger 12%, thirst 20%, tired 31%; had his dinner at 12:08". None for one who is not embarked.
+/// How hungry, thirsty and tired a man is, how much he wants a drink, and when he last ate and had his
+/// grog; and whether he is in want of food or water (LIF-09, LIF-07): "Hunger 12%, thirst 20%, tired 31%,
+/// wants a drink 9%; had his dinner and his grog at 12:08". None for one who is not embarked.
 pub fn needs_line(ship: &Ship, p: &Person) -> Option<(String, bool)> {
     let n = &p.thing.and_then(|id| ship.craft.scene.life.get(id)).filter(|c| c.alive)?.needs;
+    let tot = p.tot.filter(|t| t.rum > 0.0);
     let ate = p.ate.map(|a| {
-        let part = if a.share < 0.95 { format!("{:.0}% of ", a.share * 100.0) } else { String::new() };
-        format!("; had {part}his {} at {}", a.meal.name(), weather::clock(a.at))
+        let part = if a.share < mess::ENOUGH { format!("{:.0}% of ", a.share * 100.0) } else { String::new() };
+        let grog = if tot.is_some_and(|t| t.at == a.at) { " and his grog" } else { "" };
+        format!("; had {part}his {}{grog} at {}", a.meal.name(), weather::clock(a.at))
     });
-    let line = format!("Hunger {:.0}%, thirst {:.0}%, tired {:.0}%{}", n.hunger * 100.0, n.thirst * 100.0, n.fatigue * 100.0, ate.unwrap_or_default());
+    let extra = tot.filter(|t| p.ate.map_or(true, |a| t.at > a.at)).map(|t| format!("; had a tot of grog at {}", weather::clock(t.at)));
+    let wants = mess::wants_drink(p, ship.craft.scene.clock.seconds());
+    let line = format!("Hunger {:.0}%, thirst {:.0}%, tired {:.0}%, wants a drink {:.0}%{}{}", n.hunger * 100.0, n.thirst * 100.0, n.fatigue * 100.0, wants * 100.0, ate.unwrap_or_default(), extra.unwrap_or_default());
     Some((line, n.hunger > 0.6 || n.thirst > 0.6))
 }
 
@@ -1106,6 +1127,10 @@ fn draw_orders(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
     }
     let people = if you.orders.quarters { "the people are at their stations".to_string() } else { mess::words(you).map_or("stood down; the watch below is below".into(), |m| format!("stood down; one watch is {m}, the other has the deck")) };
     lines.push((format!("Quarters: {people}"), t.text));
+    if you.orders.short_allowance {
+        lines.push((format!("Allowance: two thirds of everything; food and water for {} days", mess::lasts(you)), t.warn));
+    }
+    lines.extend(mess::mainbrace(you).map(|l| (l, t.text)));
     match (&you.flying, &you.hoisting) {
         (Some(f), _) => lines.push((format!("Signal flying: {}, to {}", signals::words(f.request.number), addressee_words(g, f.request.to)), t.warn)),
         (None, Some(h)) => lines.push((format!("Signal being hoisted: {}, {:.0} s to go", signals::words(h.request.number), h.left.max(0.0)), t.warn)),
@@ -1298,24 +1323,26 @@ pub fn wind_report(g: &Game) -> String {
 }
 
 /// Her purser's return, for the SHIP panel (SHP-11, LIF-05): the scuttlebutt; what there is of each
-/// victual and for how many days, in as many columns as go into `width`; and the meal that is on or next.
-/// With each line, whether anything in it is running low.
+/// victual and for how many days at the allowance they are on, in as many columns as go into `width`; the
+/// mainbrace, if it has been spliced; and the meal that is on or next. With each line, whether anything in
+/// it is running low.
 pub fn stores_report(ship: &Ship, width: i32) -> Vec<(String, bool)> {
-    let mouths = mess::mouths(ship);
     let cells: Vec<(String, bool)> = stores::VICTUALS
         .iter()
         .map(|&g| {
-            let (w, days) = (g.ware(), ship.stores.days(g, mouths));
+            let (w, days) = (g.ware(), mess::days(ship, g));
             (format!("{:<9} {:>7} {:<2} {:>3}", w.name, figure(ship.stores.left(g)), if w.unit == "pints" { "pt" } else { w.unit }, days.floor()), days < 7.0)
         })
         .collect();
     let columns = ((width + 1) / 28).max(1) as usize;
     let butt = ship.stores.scuttlebutt.as_ref().map(|b| format!(" (scuttlebutt {} l)", figure(b.left)));
-    let mut out = vec![(format!("  In the hold, and for how many days{}:", butt.unwrap_or_default()), false)];
+    let short = if ship.orders.short_allowance { " at two-thirds allowance" } else { "" };
+    let mut out = vec![(format!("  In the hold, and for how many days{short}{}:", butt.unwrap_or_default()), false)];
     for row in cells.chunks(columns) {
         out.push((format!("  {}", row.iter().map(|c| c.0.as_str()).collect::<Vec<_>>().join("    ")), row.iter().any(|c| c.1)));
     }
-    out.extend(ui::wrap(&mess::report(ship), (width - 2).max(8) as usize).into_iter().map(|l| (format!("  {l}"), false)));
+    let said = mess::mainbrace(ship).into_iter().chain([mess::report(ship)]);
+    out.extend(said.flat_map(|s| ui::wrap(&s, (width - 2).max(8) as usize)).map(|l| (format!("  {l}"), false)));
     out
 }
 
@@ -1362,22 +1389,22 @@ fn draw_ship_info(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
 pub const KEYS: [(&str, &str); 30] = [
     ("a d / A D", "alter course 5 / 30 deg"),
     ("x", "steady as she goes"),
-    ("c", "cut free of a fouled ship"),
+    ("B c", "boarders away / cut free (when fouled)"),
     ("w s", "more / less sail"),
     ("H", "heave to / get under way"),
     ("b", "beat to quarters / stand down"),
+    ("r G", "two-thirds allowance / splice the mainbrace"),
     ("n", "name your mark (next enemy)"),
     ("f", "fire as they bear / hold fire"),
     ("p", "ask the gun captain where his shot would fall"),
     ("[ ]", "larboard / starboard broadside"),
     ("1-6 Tab", "panels"),
     ("m", "walk mode: be the captain"),
-    ("arrows", "walk (or move the cursor)"),
+    ("arrows", "walk, move the cursor, sweep and tilt the glass"),
     ("< >", "climb down / up a ladder"),
     ("l, click", "look at anything aboard"),
     ("P", "parallax: depth, her masts and sails aloft"),
     ("t T W", "the glass / by eye / the glass to windward"),
-    ("arrows", "sweep and tilt the glass"),
     ("Tab f", "hold the next ship / dead ahead"),
     ("PgUp PgDn", "look at another level"),
     ("+ -", "zoom the chart"),
