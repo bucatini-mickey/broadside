@@ -316,7 +316,7 @@ fn a_thirsty_man_goes_to_the_scuttlebutt_and_back_to_his_place() {
     let mut a = Alone::new("sloop_18", 13.5, 0.5);
     a.run(3.0);
     // The watch on deck is made thirsty: six of them, and one of the watch below, asleep.
-    let up = starboard_has_the_deck(a.s.craft.scene.clock.hour());
+    let up = starboard_has_the_deck(a.s.craft.scene.clock.seconds());
     let hand = |p: &broadside::crew::Person| !matches!(p.role, Role::Captain | Role::Helmsman | Role::Cook | Role::Lieutenant | Role::Midshipman);
     let six: Vec<usize> = (0..a.s.people.len()).filter(|&i| a.s.people[i].starboard_watch == up && hand(&a.s.people[i])).take(6).collect();
     let asleep = (0..a.s.people.len()).find(|&i| a.s.people[i].starboard_watch != up && hand(&a.s.people[i])).unwrap();

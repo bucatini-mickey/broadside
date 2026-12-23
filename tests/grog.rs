@@ -5,7 +5,7 @@ use broadside::crew::{starboard_has_the_deck, Person, Role};
 use broadside::data;
 use broadside::demo::{setup, Demo};
 use broadside::game::{Game, Scenario, SECS};
-use broadside::mess::{self, Meal, AGAIN, MAINBRACE, SHORT_ALLOWANCE, TOT, WATERED};
+use broadside::mess::{self, Business, Meal, AGAIN, MAINBRACE, SHORT_ALLOWANCE, TOT, WATERED};
 use broadside::mood::Feeling;
 use broadside::screen::{self, Panel, Ui};
 use broadside::ship::Ship;
@@ -221,7 +221,7 @@ fn on_two_thirds_allowance_they_are_hungry_and_do_not_starve() {
 fn the_mainbrace_is_spliced_at_the_tub_by_messes_and_every_man_goes_back_to_his_place() {
     let mut a = Alone::new("sloop_18", 14.0, 0.5);
     a.run(4.0);
-    let up = starboard_has_the_deck(14.0);
+    let up = starboard_has_the_deck(14.0 * 3600.0);
     let places: Vec<Pos> = a.s.people.iter().map(|p| a.s.pos_of(p).unwrap()).collect();
     let (rum, water, men) = (a.left(Goods::Rum), a.left(Goods::Water), a.men());
     let spirits = mean(a.s.people.iter(), |p| p.mood.spirits());
@@ -236,7 +236,7 @@ fn the_mainbrace_is_spliced_at_the_tub_by_messes_and_every_man_goes_back_to_his_
     let mut below = Vec::new();
     for _ in 0..40 {
         a.run(0.1);
-        let off: Vec<&Person> = a.s.people.iter().filter(|p| p.errand.as_ref().is_some_and(|e| e.grog)).collect();
+        let off: Vec<&Person> = a.s.people.iter().filter(|p| p.errand.as_ref().is_some_and(|e| e.on == Business::Grog)).collect();
         most = most.max(off.len());
         gathered = gathered.max(off.iter().filter(|p| a.s.pos_of(p).is_some_and(|q| q.z == at.z && q.dist2d(at) <= 2)).count());
         below.push(off.iter().any(|p| p.starboard_watch != up));

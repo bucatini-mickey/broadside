@@ -5,14 +5,16 @@
 //! | her own grid, bow up,   |  the sea round her, north up      |
 //! | at the level you look   +-----------------------------------+
 //! | at, with her people at  | status: time, heading in points,  |
-//! | their work              | log, the wind on her; the weather |
-//! |                         | (veering, a puff); sail, quarters |
+//! | their work              | log, the wind on her; the watch,  |
+//! |                         | bells and glass; the weather;     |
+//! |                         | sail, quarters                    |
 //! |                         | 1 LOG 2 CREW 3 ORDERS 4 SIGNALS 5 SHIP 6 KEYS|
 //! |                         |   one panel, the full width       |
 //! +-------------------------+-----------------------------------+
 //! | the keys worth keeping in front of you                       |
 //! ```
 
+use crate::bells::{self, BRASS, SAND};
 use crate::crew::{Person, Role, SKILLS};
 use crate::drill;
 use crate::fall::{self, Prediction};
@@ -447,11 +449,28 @@ fn draw_ship_pane(f: &mut Frame, g: &Game, ui: &mut Ui, r: Rect) {
     ui.view.cursor = if ui.mode == Mode::Look { Some(ui.cursor) } else { None };
     let others: Vec<&tachyon::craft::Craft> = g.ships[1..].iter().filter(|s| g.in_sight(s.id)).map(|s| &s.craft).collect();
     craft::draw(f, inner, &mut ui.view, &you.craft, &g.sea, &others);
+    bell_on_ship(f, g, inner, &ui.view);
     effects_on_ship(f, g, inner, &ui.view, &you.craft.placement());
     // Masts and canvas over the deck (the parallax view only).
     ui.aloft = rig::draw(f, g, &ui.view, inner);
     squall_on_ship(f, g, inner, &ui.view);
     fog_on_ship(f, g, inner, &ui.view, &you.craft.placement());
+}
+
+/// Her bell shines out as it is struck, stroke by stroke (LIF-02), if you are looking at the deck it hangs on
+/// and there is nobody standing in front of it.
+fn bell_on_ship(f: &mut Frame, g: &Game, area: Rect, view: &MapView) {
+    let (you, at) = (g.you(), g.you().layout.bell);
+    let (Some(strokes), true) = (bells::striking(you), view.center.z == at.z) else { return };
+    let (cols, rows) = view.cells_for(area);
+    let cell = if view.parallax > 0.0 { view.project(at.x as f32, at.y as f32, 0.0) } else { Some((at.x - view.center.x + cols / 2, at.y - view.center.y + rows / 2)) };
+    let Some((sx, sy)) = cell.filter(|c| (0..cols).contains(&c.0) && (0..rows).contains(&c.1)) else { return };
+    let (x, y) = (area.x + if view.wide { sx * 2 } else { sx }, area.y + sy);
+    let was = f.get(x, y);
+    if was.ch == 'A' {
+        // (The two strokes of a pair are told apart by their brightness.)
+        f.set(x, y, Cell::new('A', Rgb(24, 18, 8), if strokes % 2 == 1 { Rgb(255, 240, 190) } else { BRASS }));
+    }
 }
 
 /// A squall on her (ENV-04): the sea white with the wind, and rain falling on it and on her decks. No
@@ -831,8 +850,67 @@ fn span(secs: f64) -> String {
     }
 }
 
-/// The status strip's rows: conning (time, heading, speed, the wind on her), the weather, the orders.
-pub const STRIP_ROWS: i32 = 3;
+/// The status strip's rows: conning (time, heading, speed, the wind on her), the watch, the weather, the
+/// orders.
+pub const STRIP_ROWS: i32 = 4;
+
+/// What is not lit of a row of bells, the bulbs of the glass, and a bell as it is struck.
+const UNLIT: Rgb = Rgb(128, 134, 150);
+const STRUCK: Rgb = Rgb(255, 248, 222);
+
+/// The watch row of the status strip, in so many cells, piece by piece in its colours (LIF-02): "Forenoon watch,
+/// starboard on deck   five bells  oo oo o. ..   (    ::::>.<   :::::) 12 min". Which watch it is, and which
+/// of the two has the deck. The bells last struck, in pairs as they were struck, and those this watch has yet
+/// to hear; while they are being struck they come up one by one. And the half-hour glass, lying on its side:
+/// on the left what sand has yet to run, on the right what has, and how long it is until it is turned and the
+/// next bell struck. Where there is not room for it all the glass is the smaller, or only told in minutes.
+pub fn watch_row(ship: &Ship, width: i32) -> Vec<(String, Rgb)> {
+    // The least room for all of it, and for all of it but the picture of the glass.
+    const ALL: i32 = 82;
+    const IN_WORDS: i32 = 76;
+    let now = ship.craft.scene.clock.seconds();
+    let watch = bells::watch_at(now).1;
+    let deck = match (ship.orders.quarters, ship.starboard_on_deck()) {
+        (true, _) if width < IN_WORDS => "quarters",
+        (true, _) => "all at quarters",
+        (_, true) => "starboard on deck",
+        (_, false) => "larboard on deck",
+    };
+    let (deck, gap) = if width < IN_WORDS { (deck.trim_end_matches(" on deck"), ("  ", " ")) } else { (deck, ("   ", "  ")) };
+    let (struck, ringing) = (bells::last_struck(ship), bells::striking(ship));
+    // (The bells from this one to that, in pairs.)
+    let row_of = |bells: std::ops::Range<u8>, ch: char| -> String { bells.map(|k| format!("{}{ch}", if k > 0 && k % 2 == 0 { " " } else { "" })).collect() };
+    let (lit, all) = (ringing.unwrap_or(struck), struck.max(watch.bells.len() as u8));
+    let brass = if ringing.is_some() { STRUCK } else { BRASS };
+    let mut row = vec![
+        (format!("{}, {deck}", capitalise(watch.name)), Rgb(206, 210, 220)),
+        (format!("{}{}{}", gap.0, bells::words(struck), gap.1), brass),
+        (row_of(0..lit, 'o'), brass),
+        (row_of(lit..all, '.'), UNLIT),
+    ];
+    let Some(left) = bells::to_run(ship) else {
+        row.push((format!("{}the glass has run out", gap.0), Rgb(255, 150, 100)));
+        return row;
+    };
+    let told = bells::minutes(left);
+    if width < ALL {
+        row.push((format!("{}{}{told}", gap.0, if width < IN_WORDS { "" } else { "glass " }), SAND));
+        return row;
+    }
+    // Ten cells to a bulb, three minutes to a cell, where there is room.
+    let used: i32 = row.iter().map(|p| p.0.chars().count() as i32).sum();
+    let bulb = ((width - used - 9 - told.chars().count() as i32) / 2).min(10) as usize;
+    let up = ((left / bells::GLASS * bulb as f64).ceil() as usize).min(bulb);
+    let sand = |cells: usize| (format!("{:>bulb$}", ":".repeat(cells)), SAND);
+    let falling = if now as i64 % 2 == 0 { "." } else { ":" };
+    row.extend([("   (".into(), UNLIT), sand(up), (">".into(), UNLIT), (falling.into(), SAND), ("<".into(), UNLIT), sand(bulb - up), (")".into(), UNLIT), (format!(" {told}"), SAND)]);
+    row
+}
+
+/// The same as plain text, for a run without a screen.
+pub fn watch_line(ship: &Ship) -> String {
+    watch_row(ship, 200).into_iter().map(|p| p.0).collect()
+}
 
 /// The weather row of the status strip: the wind as the officer of the watch has it, what it is
 /// doing, and the puff or lull on her now: "wind S by W, force 5, veering; a puff" (ENV-01, ENV-08).
@@ -899,7 +977,11 @@ fn draw_strip(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
     f.fill(r, Cell::new(' ', t.text, Rgb(20, 24, 32)));
     let bg = Rgb(20, 24, 32);
     f.text_clip(r.x, r.y, r.w, &format!(" {}", conning_line(g)), t.title, bg);
-    f.text_clip(r.x, r.y + 1, r.w, &format!(" {}", weather_line(g)), if you.coming.is_some() { t.warn } else { weather::SKY }, bg);
+    let mut x = r.x + 1;
+    for (s, c) in watch_row(you, r.w - 1) {
+        x += f.text_clip(x, r.y + 1, r.right() - x, &s, c, bg);
+    }
+    f.text_clip(r.x, r.y + 2, r.w, &format!(" {}", weather_line(g)), if you.coming.is_some() { t.warn } else { weather::SKY }, bg);
     let course = you.orders.course.map(|c| format!("course {} {:03.0}", points(c), c.rem_euclid(TAU).to_degrees())).unwrap_or("helm lashed".into());
     let q = people_line(you);
     let fire = match you.orders.fire {
@@ -909,7 +991,7 @@ fn draw_strip(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
     };
     let on = guns_on(g).map(|s| format!("  guns on {s}")).unwrap_or_default();
     let line3 = format!(" {course}{on}  {} ({:.0}%)  {q}, {fire}  heel {:+.0}", sail_words(you.orders.sail), you.set * 100.0, you.craft.roll.to_degrees());
-    f.text_clip(r.x, r.y + 2, r.w, &line3, if you.orders.quarters { t.warn } else { t.text }, bg);
+    f.text_clip(r.x, r.y + 3, r.w, &line3, if you.orders.quarters { t.warn } else { t.text }, bg);
 }
 
 fn draw_log(f: &mut Frame, g: &Game, ui: &Ui, r: Rect) {
@@ -944,11 +1026,13 @@ pub fn look_at(g: &Game, p: Pos) -> Vec<(String, Rgb)> {
     let you = g.you();
     let scene = &you.craft.scene;
     let mut out: Vec<(String, Rgb)> = Vec::new();
-    // (What is stowed there is told with what is in it, below.)
-    for line in tachyon::view::inspect::describe(scene, p).into_iter().filter(|l| !stores::is_store(l.trim_start_matches("  on it: "))) {
+    // (What is stowed there is told with what is in it, below; and the glass and the bell with what they tell.)
+    let told_below = |l: &str| stores::is_store(l) || bells::THINGS.contains(&l);
+    for line in tachyon::view::inspect::describe(scene, p).into_iter().filter(|l| !told_below(l.trim_start_matches("  on it: "))) {
         out.push((line, Rgb(206, 206, 212)));
     }
     out.extend(you.stores.look(&scene.things, p).into_iter().map(|l| (l, Rgb(226, 200, 150))));
+    out.extend(bells::look(you, p));
     for (id, _) in scene.things.at(p) {
         if scene.life.get(id).is_some() {
             if let Some(person) = you.people.iter().find(|q| q.thing == Some(id)) {
@@ -1083,7 +1167,7 @@ fn draw_crew(f: &mut Frame, g: &Game, ui: &mut Ui, r: Rect) {
         };
         lines.push((format!("Best at: {}", best.join(", ")), t.text));
         // Where he belongs: his watch, gun, mess, friend and grudge (CRW-05, LIF-01, PSY-09).
-        let watch = if p.starboard_watch { "starboard watch" } else { "larboard watch" };
+        let watch = watch_of(you, p);
         let gun = p.gun.map(|(g, n)| if n == 0 { format!(", captain of gun {}", g + 1) } else { format!(", no. {} at gun {}", n + 1, g + 1) }).unwrap_or_default();
         let mess = match p.ties.mess { 0 => "dines alone".to_string(), 1 => "the officers' mess".to_string(), m => format!("mess {}", m - 1) };
         let who = |n: Option<usize>| n.and_then(|n| shipmate(g, p, n)).map(|q| format!("{} ({}{})", q.name(), q.role.name(), if fallen(g, q) { ", dead" } else { "" }));
@@ -1118,6 +1202,21 @@ fn draw_crew(f: &mut Frame, g: &Game, ui: &mut Ui, r: Rect) {
     }
 }
 
+/// The watch a man is in, and where that has him now: "starboard watch, below until 16:00". Only that he has
+/// the deck, or the wheel, day and night, if he is one of those; and the watch and no more at quarters, while a
+/// meal is on, or if he is not about his duties in this ship.
+pub fn watch_of(ship: &Ship, p: &Person) -> String {
+    let watch = if p.starboard_watch { "starboard watch" } else { "larboard watch" };
+    if p.role.always_on_deck() {
+        return if p.role == Role::Helmsman { "has the wheel turn about, day and night" } else { "on deck in both watches" }.into();
+    }
+    if ship.orders.quarters || ship.mess.at_table().is_some() || p.thing.is_none() || p.home.is_some() || p.crossed.is_some() {
+        return watch.into();
+    }
+    let until = weather::clock(bells::relief(ship.craft.scene.clock.seconds()));
+    format!("{watch}, {} until {until}", if p.starboard_watch == ship.starboard_on_deck() { "on deck" } else { "below" })
+}
+
 /// How hungry, thirsty and tired a man is, how much he wants a drink, and when he last ate and had his
 /// grog; and whether he is in want of food or water (LIF-09, LIF-07): "Hunger 12%, thirst 20%, tired 31%,
 /// wants a drink 9%; had his dinner and his grog at 12:08". None for one who is not embarked.
@@ -1149,7 +1248,7 @@ fn draw_orders(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
     if you.orders.heave_to {
         lines.push(("Hove to: the foretopsail aback, her head held off the wind.".into(), t.warn));
     }
-    let people = if you.orders.quarters { "the people are at their stations".to_string() } else { mess::words(you).map_or("stood down; the watch below is below".into(), |m| format!("stood down; one watch is {m}, the other has the deck")) };
+    let people = if you.orders.quarters { "the people are at their stations".to_string() } else { mess::words(you).map_or_else(|| the_watch(you), |m| format!("stood down; one watch is {m}, the other has the deck")) };
     lines.push((format!("Quarters: {people}"), t.text));
     if you.orders.short_allowance {
         lines.push((format!("Allowance: two thirds of everything; food and water for {} days", mess::lasts(you)), t.warn));
@@ -1199,6 +1298,16 @@ fn draw_orders(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
         f.text_clip(r.x, r.y + k as i32, r.w, s, *c, t.bg);
     }
     let _ = drill::READY;
+}
+
+/// Who has the deck, and until when: "stood down; starboard on deck until eight bells (12:00), larboard below"
+/// (LIF-01, LIF-02).
+fn the_watch(ship: &Ship) -> String {
+    let now = ship.craft.scene.clock.seconds();
+    let (up, below) = if ship.starboard_on_deck() { ("starboard", "larboard") } else { ("larboard", "starboard") };
+    let (until, watch) = (bells::relief(now), bells::watch_at(now).1);
+    let ends = watch.bells.last().map_or(String::new(), |&n| bells::words(n));
+    format!("stood down; {up} on deck until {ends} ({}), {below} below", weather::clock(until))
 }
 
 /// The colours of the flags for the digits 0-9.

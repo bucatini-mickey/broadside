@@ -14,10 +14,16 @@ THE SCREEN
   Left:   the ship pane. Your ship from above, bow up; men, guns, hatches, sea.
           PgUp/PgDn show the other levels (gundecks, orlop, hold). P gives it depth.
   Right:  the CHART (north up), then the status strip: time, heading, speed and the
-          wind on her; the weather ("wind S by W, force 5, veering; a puff", "a fog
-          bank NNW, about 450 m", "a squall SSW, about 1.5 miles, here in 4 min");
-          her orders and sail. Then one of six panels:
-          1 LOG, 2 CREW, 3 ORDERS, 4 SIGNALS, 5 SHIP, 6 KEYS.
+          wind on her; the watch, her bells and the half-hour glass; the weather
+          ("wind S by W, force 5, veering; a puff", "a fog bank NNW, about 450 m",
+          "a squall SSW, about 1.5 miles, here in 4 min"); her orders and sail. Then
+          one of six panels: 1 LOG, 2 CREW, 3 ORDERS, 4 SIGNALS, 5 SHIP, 6 KEYS.
+          The watch row reads like this:
+    Forenoon watch, starboard on deck   five bells  oo oo o. ..   (    :::>.<   ::::) 12 min
+          Which watch it is, and who has the deck. The bells last struck (o), and those
+          the watch has still to hear (.). The glass, lying on its side: the sand on the
+          left has yet to run, the sand on the right has run, and in 12 minutes it is
+          turned and the next bell struck.
           The chart shows what your lookouts see: fog is grey, a squall is dark with
           rain in it and white water (^) along its front, and a ? is where a ship was
           last seen before she was lost to sight.
@@ -26,7 +32,8 @@ THE SCREEN
           In the hold: 0 a cask or barrel (blue water, red meat, green pease),
           % a bag of biscuit or a crate of cheese; dark is empty. On deck U is the
           scuttlebutt (drinking water, blue) or the grog tub (amber). T is a mess
-          table, slung at meals.
+          table, slung at meals. 8 before the wheel is the half-hour glass, and A
+          abaft the foremast the ship's bell: l on either says who last saw to it.
 
 YOU GIVE ORDERS; YOUR PEOPLE CARRY THEM OUT
   a d / A D   alter course 5 / 30 degrees      x   steady as she goes
@@ -62,6 +69,17 @@ PANELS
   4 SIGNALS   up/down picks a signal, left/right to whom, Enter makes it
 
 THE DAY ABOARD
+  Your people are in two watches, starboard and larboard, and have the deck in turn
+  while the others sleep below. The day has seven watches: middle (midnight), morning
+  (4), forenoon (8), afternoon (noon), first dog (16), last dog (18) and first (20). The
+  dog watches are two hours and the others four. Seven is an odd number, so whoever has
+  the middle watch tonight sleeps through it tomorrow.
+  Time is kept by a sand-glass that runs half an hour. The quartermaster turns it, and
+  a boy strikes the bell: one bell after half an hour of the watch, two after an hour,
+  and so to eight, which end it. (Four end the first dog watch; the last has one, two,
+  three and eight.) The strip has every bell; the log only those that change the watch,
+  seven times a day. ORDERS (3) says who has the deck and until when, and a man's sheet
+  (CREW, 2) how long he is up or below. At quarters nobody is relieved.
   The people eat at eight, noon and five, by watches, at tables slung on the deck
   they sleep on; what they eat comes out of the casks in the hold. Between meals
   they drink at the scuttlebutt by the mainmast. At quarters no meal is served: it
@@ -132,9 +150,9 @@ THE DEMOS: what to look at
   4 The ship and her people
       A frigate on passage at 11:57. CREW (2) lists every man with fifteen skills;
       his sheet shows what he feels, his watch, gun, mess, friend, grudge, temper.
-      At noon the watch changes (the watch below comes up from the hammocks, and
-      the other goes to its dinner: PgDn to see them). Press b and everyone runs
-      to the quarter bill.
+      At noon the glass is turned, eight bells are struck (watch the strip) and the
+      watch changes: the watch below comes up from the hammocks, and the other goes
+      to its dinner (PgDn to see them). Press b and everyone runs to the quarter bill.
   5 Commanding a squadron
       Your sloop and two brigs against two brigs. SIGNALS (4) is open: make No. 2
       (form line), then No. 1 (engage). A hand hoists the flags, the consorts'
@@ -165,7 +183,10 @@ THE DEMOS: what to look at
       and you are up with her in a few minutes; then b, n and f to fight her.
   9 Dinner at noon
       A brig on passage, a minute and a half before noon. It opens on the orlop,
-      where her people live. At noon the tables (T) are slung and one watch sits down
+      where her people live. Watch the second row of the strip: the glass runs out, it
+      is turned, eight bells are struck two by two, and the larboard watch has the
+      deck. (PgUp to see the boy go forward to the bell.)
+      At noon the tables (T) are slung and one watch sits down
       to beef, biscuit and grog, by messes, the officers aft in the cabin; PgUp shows
       the other watch on deck. At half past twelve they change over. SHIP (5) is open:
       what is in the hold and for how many days. PgDn twice shows the casks, and once

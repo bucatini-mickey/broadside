@@ -86,6 +86,9 @@ pub struct Layout {
     /// Where the scuttlebutt stands on deck, and the grog tub when the mainbrace is spliced.
     pub scuttlebutt: Pos,
     pub tub: Pos,
+    /// Where the half-hour glass stands, by the wheel, and where her bell hangs, by the foremast (`bells`).
+    pub glass: Pos,
+    pub bell: Pos,
     /// The captain's cabin, wardroom, cockpit, galley and sick berth (`rooms`).
     pub rooms: Vec<Room>,
     pub hatches: Vec<(i32, i32)>,
@@ -129,6 +132,9 @@ pub struct Kinds {
     pub man: KindId,
     /// The tub the grog is served from when the mainbrace is spliced.
     pub tub: KindId,
+    /// The half-hour glass and the ship's bell.
+    pub glass: KindId,
+    pub bell: KindId,
 }
 
 pub fn register(things: &mut Things) -> Kinds {
@@ -145,6 +151,8 @@ pub fn register(things: &mut Things) -> Kinds {
         dip: things.add_kind(ThingKind::new("purser's dip", '\'', Rgb(255, 210, 120), Layer::Item).light(Rgb(190, 146, 84), true).flame(Flame::Sheltered)),
         man: things.add_kind(ThingKind::new("seaman", 'o', Rgb(220, 210, 190), Layer::Creature)),
         tub: things.add_kind(ThingKind::new("grog tub", 'U', Rgb(236, 150, 60), Layer::Furniture)),
+        glass: things.add_kind(ThingKind::new("half-hour glass", '8', crate::bells::SAND, Layer::Furniture)),
+        bell: things.add_kind(ThingKind::new("ship's bell", 'A', crate::bells::BRASS, Layer::Furniture)),
     }
 }
 
@@ -216,10 +224,16 @@ fn mess_tables(l: &Layout, world: &World, things: &Things) -> Vec<MessTable> {
 /// the grog tub.
 fn by_the_mainmast(l: &Layout, world: &World, things: &Things) -> Pos {
     let Some(&mast) = l.masts.get(1).or(l.masts.first()) else { return l.captain };
+    clear_place(l, world, things, mast).unwrap_or(mast.offset(0, 1, 0))
+}
+
+/// The clear place on deck nearest to another, that is nobody's station and where nothing else is to stand.
+fn clear_place(l: &Layout, world: &World, things: &Things, to: Pos) -> Option<Pos> {
     let posts: Vec<Pos> = l.topmen.iter().chain(&l.waist).chain(&l.marines).chain(&l.officers).copied().chain(l.guns.iter().flat_map(|g| g.crew.iter().copied())).collect();
-    let mut near: Vec<Pos> = (-4..=4).flat_map(|dy| (-4..=4).map(move |dx| mast.offset(dx, dy, 0))).filter(|&p| world.tile(p) == Tile::Floor && !things.has_any_at(p) && p != l.scuttlebutt).collect();
-    near.sort_by_key(|p| (posts.contains(p), (p.x - mast.x).pow(2) + (p.y - mast.y).pow(2), p.y, p.x));
-    near.first().copied().unwrap_or(mast.offset(0, 1, 0))
+    let taken = [l.scuttlebutt, l.tub, l.glass];
+    let mut near: Vec<Pos> = (-4..=4).flat_map(|dy| (-4..=4).map(move |dx| to.offset(dx, dy, 0))).filter(|&p| world.tile(p) == Tile::Floor && !things.has_any_at(p) && !taken.contains(&p)).collect();
+    near.sort_by_key(|p| (posts.contains(p), (p.x - to.x).pow(2) + (p.y - to.y).pow(2), p.y, p.x));
+    near.first().copied()
 }
 
 pub struct Built {
@@ -427,6 +441,10 @@ pub fn build(class: &ShipClass, x: f32, y: f32, heading: f32, seed: u64) -> Buil
     }
     layout.scuttlebutt = by_the_mainmast(&layout, &world, &things);
     layout.tub = by_the_mainmast(&layout, &world, &things);
+    // The half-hour glass stands before the wheel, where the quartermaster has it under his eye, and the
+    // bell hangs abaft the foremast (clear of the topmen at its foot), at the break of the forecastle.
+    layout.glass = clear_place(&layout, &world, &things, layout.wheel).unwrap_or(layout.helm);
+    layout.bell = clear_place(&layout, &world, &things, layout.masts[0].offset(0, 3, 0)).unwrap_or(layout.captain);
     // Lanterns below. (What is stowed in the hold is `stores`.)
     for z in keel + 1..deck_z {
         for s in [0.25, 0.45, 0.65, 0.82] {
@@ -439,6 +457,8 @@ pub fn build(class: &ShipClass, x: f32, y: f32, heading: f32, seed: u64) -> Buil
             }
         }
     }
+    things.spawn(k.glass, layout.glass);
+    things.spawn(k.bell, layout.bell);
 
     let mut scene = Scene::new(world, things, Clock::new(1.0, 10.0), seed);
     scene.sim.heat = false;

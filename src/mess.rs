@@ -30,9 +30,9 @@
 //! Every ship lives so, yours and the enemy's. What is not acted: the cook's cooking and the
 //! carrying up from the hold and the galley (LIF-12).
 //!
-//! Places left for what comes next: the dog watches change which watch has the deck in
-//! [`crew::starboard_has_the_deck`] and nowhere else, and the bells may call the hours (LIF-02). What
-//! drink does to a man at his work, and what he does to come by more of it, is not decided (DIS-03).
+//! Which watch has the deck is [`crew::starboard_has_the_deck`]'s to say, and nobody else's; the bells call
+//! the hours (`bells`, LIF-02). Left for what comes next: what drink does to a man at his work, and what he
+//! does to come by more of it, is not decided (DIS-03).
 
 use crate::crew::{self, Person, Role};
 use crate::hull::MessTable;
@@ -256,11 +256,21 @@ pub fn minds(p: &Person, now: f64) -> f32 {
     p.ate.map_or(0.0, |a| MINDS_FOOD * wanting(a.share) + MINDS_GROG * wanting(a.grog) * wants_drink(p, now))
 }
 
-/// He is off to the scuttlebutt, or to the grog tub: what he goes back to afterwards, and how long he will
-/// try to get there, or stand over his tot once he has it.
+/// What a man leaves his place for: a drink at the scuttlebutt, his tot at the grog tub, to strike the bell
+/// (`bells`), or a quartermaster to sleep while the other has the wheel (`Ship::share_the_wheel`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Business {
+    Water,
+    Grog,
+    Bell,
+    Sleep,
+}
+
+/// He is off to the scuttlebutt, the grog tub, the bell or his hammock: what he goes back to afterwards, and how
+/// long he will try to get there, or stand over his tot once he has it.
 #[derive(Clone, Debug)]
 pub struct Errand {
-    pub grog: bool,
+    pub on: Business,
     back_to: Routine,
     left: f32,
     served: bool,
@@ -495,7 +505,7 @@ fn fighting(ship: &Ship) -> bool {
     !ship.struck && (melee::mixed(ship) || ship.people.iter().any(|p| p.boarding))
 }
 
-fn watch_name(starboard: bool) -> &'static str {
+pub(crate) fn watch_name(starboard: bool) -> &'static str {
     if starboard { "starboard" } else { "larboard" }
 }
 
@@ -528,7 +538,7 @@ fn pipe(ship: &mut Ship, meal: Meal, due: f64, now: f64) {
     let fare = full.part(part).shared(&ship.stores, mouths(ship));
     let share = fare.feeds() / full.feeds();
     let grog = (full.rum > 0.0).then(|| fare.rum / full.rum);
-    let starboard = !crew::starboard_has_the_deck(ship.craft.scene.clock.hour());
+    let starboard = !crew::starboard_has_the_deck(now);
     let late = if now - due > LATE { format!(", late, at {}", clock(now)) } else { String::new() };
     if share < 0.01 {
         let none = if fare.rum > 0.0 { "nothing but grog" } else { "none" };
@@ -639,7 +649,7 @@ fn has_had(p: &crew::Person, on: &Sitting) -> bool {
 }
 
 /// He is about his ordinary duties: not in a boarding party or a fight, nor of another ship.
-fn free(p: &crew::Person) -> bool {
+pub(crate) fn free(p: &crew::Person) -> bool {
     p.home.is_none() && p.crossed.is_none() && !p.boarding && !p.fray.engaged && !p.fray.turned_out
 }
 
@@ -744,7 +754,7 @@ fn hear_the_captain(ship: &mut Ship, now: f64) {
 /// and the messes are told off to come to it in turn, those of the watch on deck before the others.
 fn splice(ship: &mut Ship, now: f64) {
     let rum = MAINBRACE.min(ship.stores.left(Goods::Rum) / mouths(ship).max(1) as f32);
-    let deck = ship.mess.at_table().map_or_else(|| crew::starboard_has_the_deck(ship.craft.scene.clock.hour()), |m| !m.starboard);
+    let deck = ship.starboard_on_deck();
     let mess = |p: &Person| (p.starboard_watch != deck, p.ties.mess);
     let mut messes: Vec<(bool, u16)> = ship.people.iter().map(mess).collect();
     messes.sort();
@@ -770,7 +780,7 @@ fn serve_out(ship: &mut Ship, now: f64) {
     for i in 0..ship.people.len() {
         let call = ship.mess.splicing.as_ref().and_then(|s| s.calls.get(i).copied().flatten());
         let p = &ship.people[i];
-        waiting |= p.errand.as_ref().is_some_and(|e| e.grog);
+        waiting |= p.errand.as_ref().is_some_and(|e| e.on == Business::Grog);
         let Some(call) = call.filter(|_| ship.able(p)) else { continue };
         if now - since >= call as f64 {
             // (A man too tired to stand sleeps where he drops, whatever he is sent about.)
@@ -782,7 +792,7 @@ fn serve_out(ship: &mut Ship, now: f64) {
             }
             if p.errand.is_none() {
                 let place = round.get(i % round.len().max(1)).copied().unwrap_or(ship.layout.tub);
-                send(ship, i, Task::Stay { at: place }, true);
+                send(ship, i, Task::Stay { at: place }, Business::Grog);
             }
         }
         waiting = true;
@@ -831,15 +841,21 @@ fn look_round(ship: &mut Ship, now: f64, dt: f32) {
     let butt = ship.layout.scuttlebutt;
     for i in 0..ship.people.len() {
         let p = &ship.people[i];
-        let going = p.errand.as_ref().map(|e| e.grog);
-        let Some(c) = p.thing.and_then(|id| ship.craft.scene.life.get(id)).filter(|c| c.alive && !c.out && !c.mind.asleep && free(p)) else {
+        let going = p.errand.as_ref().map(|e| e.on);
+        let abed = going == Some(Business::Sleep);
+        let Some(c) = p.thing.and_then(|id| ship.craft.scene.life.get(id)).filter(|c| c.alive && !c.out && (abed || !c.mind.asleep) && free(p)) else {
             if going.is_some() {
                 ship.people[i].errand = None;
             }
             continue;
         };
-        if let Some(grog) = going {
+        if let Some(on) = going {
+            // (Who is off to the bell or to his hammock is called back by those who sent him: `bells`, `Ship`.)
+            if matches!(on, Business::Bell | Business::Sleep) {
+                continue;
+            }
             // (A mess stands two deep about the tub.)
+            let grog = on == Business::Grog;
             let (to, reach) = if grog { (ship.layout.tub, 2) } else { (butt, 1) };
             let there = ship.pos_of(p).is_some_and(|at| at.z == to.z && at.dist2d(to) <= reach);
             let Some(e) = ship.people[i].errand.as_mut() else { continue };
@@ -848,9 +864,7 @@ fn look_round(ship: &mut Ship, now: f64, dt: f32) {
                 (e.served, e.left) = (true, OVER_IT);
                 tot(ship, i, now);
             } else if (there && !grog) || e.left <= 0.0 {
-                let back = std::mem::take(&mut e.back_to);
-                ship.people[i].errand = None;
-                set_about(ship, i, back);
+                go_back(ship, i);
                 // (His tot is brought to a man who could not get to the tub.)
                 if grog {
                     tot(ship, i, now);
@@ -872,18 +886,25 @@ fn look_round(ship: &mut Ship, now: f64, dt: f32) {
             drink(ship, i);
             continue;
         }
-        send(ship, i, Task::Work { at: butt, radius: 1 }, false);
+        send(ship, i, Task::Work { at: butt, radius: 1 }, Business::Water);
     }
     serve_out(ship, now);
     grumble(ship, now);
 }
 
-/// Send a man off for a drink, to the scuttlebutt or the grog tub, from whatever he is about.
-fn send(ship: &mut Ship, i: usize, to: Task, grog: bool) {
+/// Send a man off, to the scuttlebutt, the grog tub, the bell or his hammock, from whatever he is about.
+pub(crate) fn send(ship: &mut Ship, i: usize, to: Task, on: Business) {
     let Some(c) = ship.people[i].thing.and_then(|id| ship.craft.scene.life.get(id)) else { return };
     let back_to = c.mind.routine.clone();
-    ship.people[i].errand = Some(Errand { grog, back_to, left: PATIENCE, served: false });
+    ship.people[i].errand = Some(Errand { on, back_to, left: PATIENCE, served: false });
     set_about(ship, i, Routine::new().with(0.0, 24.0, to));
+}
+
+/// He goes back to what he was about when he was sent off, if he is off.
+pub(crate) fn go_back(ship: &mut Ship, i: usize) {
+    if let Some(e) = ship.people[i].errand.take() {
+        set_about(ship, i, e.back_to);
+    }
 }
 
 /// He dips himself a cup.
@@ -900,7 +921,7 @@ fn slake(ship: &mut Ship, i: usize, litres: f32) {
 }
 
 /// Send a man about something, at once, awake.
-fn set_about(ship: &mut Ship, i: usize, routine: Routine) {
+pub(crate) fn set_about(ship: &mut Ship, i: usize, routine: Routine) {
     if let Some(c) = ship.people[i].thing.and_then(|id| ship.craft.scene.life.get_mut(id)) {
         c.mind.asleep = false;
         c.mind.routine = routine;

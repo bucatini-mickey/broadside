@@ -7,12 +7,13 @@
 //! beat to quarters; every man goes to his station along the decks and
 //! ladders, and the guns are fought by whoever reached them.
 
+use crate::bells::{self, Bell};
 use crate::crew::{self, Person, Role};
 use crate::data::ShipClass;
 use crate::drill::{self, GunState, Store, DRILL, READY};
 use crate::fall::{self, Splash};
 use crate::hull::{self, GunSlot, Kinds, Layout};
-use crate::mess::{self, Mess};
+use crate::mess::{self, Business, Mess};
 use crate::mood::Event;
 use crate::rigging::{self, Gave, Rigging};
 use crate::signals::{self, Flying, Hoisting, Reading, Request};
@@ -34,10 +35,15 @@ pub const HOVE_TO_SAIL: f32 = 0.4;
 /// The share of her mainsail a cutter keeps drawing hove to: it is let fly, luffing (SAIL-10).
 pub const HOVE_TO_MAIN: f32 = 0.15;
 
-/// How often (seconds) she counts what her men have lost for good.
+/// How often (seconds) she counts what her men have lost for good, and looks to who has the wheel.
 const STOCK_EVERY: f32 = 4.0;
 /// A hand who is no topman, hauling with the rest, does this much of a topman's work on her canvas.
 const ALL_HANDS: f32 = 0.1;
+/// A quartermaster goes below for a sleep when he is this tired (0..1), and is called when he has slept it off
+/// to this, or when the other is worn out (he would drop where he stands at 0.75).
+const SLEEPY: f32 = 0.5;
+const SLEPT: f32 = 0.1;
+const WORN_OUT: f32 = 0.7;
 /// Her heel is taken over about this many seconds: a few rolls.
 const HEEL_SECS: f32 = 10.0;
 
@@ -122,6 +128,8 @@ pub struct Ship {
     pub stores: Stores,
     /// Her people's meals: the one that is on, and the next (LIF-05).
     pub mess: Mess,
+    /// Her half-hour glass and her bell: how they stand (LIF-02).
+    pub bell: Bell,
     /// Word of the hurt and the dead that is going round among her people; and what befell men of other
     /// ships who are aboard her, for the game to take home to theirs (`tidings`).
     pub word: Vec<Word>,
@@ -164,7 +172,8 @@ pub struct Ship {
     pub spotted: Vec<Splash>,
     rudder: f32,
     last_quarters: bool,
-    last_watch: i32,
+    /// The number of the watch that was last sent to its places (`bells::watch_at`); none yet.
+    last_watch: Option<i64>,
     /// The tack she was on when hove to (+1: heading to starboard of the wind), while she is.
     hove_side: Option<f32>,
 }
@@ -243,6 +252,7 @@ impl Ship {
             coming: None,
             stores,
             mess: Mess::default(),
+            bell: Bell::default(),
             word: Vec::new(),
             abroad: Vec::new(),
             struck: false,
@@ -267,7 +277,7 @@ impl Ship {
             spotted: Vec::new(),
             rudder: 0.0,
             last_quarters: false,
-            last_watch: -1,
+            last_watch: None,
             hove_side: None,
         };
         // Embark the company, the men who matter on deck first.
@@ -427,13 +437,19 @@ impl Ship {
         cells.get(k % cells.len().max(1)).copied()
     }
 
+    /// Whether it is the starboard watch that has the deck now, or the larboard: by the watch bill
+    /// ([`crew::starboard_has_the_deck`]), but while a meal is on the one that is not at table.
+    pub fn starboard_on_deck(&self) -> bool {
+        self.mess.at_table().map_or_else(|| crew::starboard_has_the_deck(self.craft.scene.clock.seconds()), |m| !m.starboard)
+    }
+
     /// Send everyone to their places: stations at quarters; otherwise the
     /// watch on deck about the ship, the watch below in their hammocks. While a
     /// meal is on (`mess`) the watch whose turn it is goes to table, and the other has the deck.
     pub fn assign(&mut self, quarters: bool) {
-        let meal = self.mess.at_table().filter(|_| !quarters).map(|m| (!m.starboard, m.seats.clone()));
-        let dining = meal.is_some();
-        let (deck, seats) = meal.unwrap_or_else(|| (crew::starboard_has_the_deck(self.craft.scene.clock.hour()), Vec::new()));
+        let meal = self.mess.at_table().filter(|_| !quarters);
+        let (dining, seats) = (meal.is_some(), meal.map_or(Vec::new(), |m| m.seats.clone()));
+        let deck = self.starboard_on_deck();
         let mut berth = 0usize;
         for i in 0..self.people.len() {
             let p = self.people[i].clone();
@@ -446,7 +462,7 @@ impl Ship {
             }
             self.people[i].errand = None;
             let seat = seats.get(i).copied().flatten();
-            let on_deck = quarters || matches!(p.role, Role::Captain | Role::Lieutenant | Role::Midshipman | Role::Helmsman) || (dining && p.role == Role::Cook) || p.starboard_watch == deck;
+            let on_deck = quarters || p.role.always_on_deck() || (dining && p.role == Role::Cook) || p.starboard_watch == deck;
             let task = if let Some(at) = seat {
                 Task::Stay { at }
             } else if on_deck {
@@ -586,6 +602,47 @@ impl Ship {
         }
     }
 
+    /// The two quartermasters have the wheel between them day and night (LIF-01), and sleep turn about: when
+    /// one of them is tired he goes below, so long as the other is awake by the wheel, and comes back to it
+    /// when he has slept, when the other can do no more, or when there is nobody awake there. While one sleeps
+    /// the other does not stir from it. (At quarters both are at it; and if one is lost, the other sleeps
+    /// where he stands.)
+    fn share_the_wheel(&mut self) {
+        struct Mate {
+            i: usize,
+            tired: f32,
+            /// He has been sent below for his sleep; he is asleep, wherever he is.
+            sent: bool,
+            sleeps: bool,
+            /// He is awake and within a step or two of the wheel; he has been told to stay at it.
+            has_it: bool,
+            stays: bool,
+        }
+        if self.orders.quarters {
+            return;
+        }
+        let (life, helm, hour) = (&self.craft.scene.life, self.layout.helm, self.craft.scene.clock.hour() as f32);
+        let mate = |i: usize| {
+            let p = &self.people[i];
+            let c = p.thing.filter(|_| p.role == Role::Helmsman && mess::free(p)).and_then(|id| life.get(id)).filter(|c| c.alive && !c.out)?;
+            let sent = p.errand.as_ref().is_some_and(|e| e.on == Business::Sleep);
+            let near = self.pos_of(p).is_some_and(|at| at.z == helm.z && at.dist2d(helm) <= 3);
+            let stays = matches!(c.mind.routine.now(hour), Some(Task::Stay { .. }));
+            Some(Mate { i, tired: c.needs.fatigue, sent, sleeps: c.mind.asleep, has_it: near && !sent && !c.mind.asleep, stays })
+        };
+        let mates: Vec<Mate> = (0..self.people.len()).filter_map(mate).collect();
+        let mut at_it: Vec<&Mate> = mates.iter().filter(|m| m.has_it).collect();
+        at_it.sort_by(|a, b| b.tired.total_cmp(&a.tired));
+        let rests = mates.iter().find(|m| m.sent);
+        match (at_it.as_slice(), rests) {
+            ([], Some(rests)) => mess::go_back(self, rests.i),
+            ([alone, ..], Some(rests)) if rests.tired <= SLEPT || alone.tired >= WORN_OUT => mess::go_back(self, rests.i),
+            ([tired, _, ..], None) if tired.tired > SLEEPY => mess::send(self, tired.i, Task::Sleep { at: self.layout.berths.last().copied() }, Business::Sleep),
+            ([alone], _) if !alone.stays && mates.iter().any(|m| m.sent || m.sleeps) => mess::set_about(self, alone.i, Routine::new().with(0.0, 24.0, Task::Stay { at: helm })),
+            _ => {}
+        }
+    }
+
     fn physique(&self, p: &Person) -> (f32, f32) {
         match p.thing.and_then(|id| self.craft.scene.life.get(id)) {
             Some(c) => (0.45 * c.caps.grasp + 0.35 * c.caps.grasp.min(c.caps.moving) + 0.2 * c.caps.moving, c.needs.fatigue),
@@ -693,9 +750,11 @@ impl Ship {
         if self.craft.state == tachyon::craft::Floating::Foundered {
             return fired;
         }
-        // Quarters: send them to their stations when the order changes, and
-        // change the watch every four hours. Meals: they are called to table, and from it (LIF-05).
-        let watch = (self.craft.scene.clock.hour() / 4.0) as i32;
+        // The glass is turned and the bell struck (LIF-02). Quarters: send them to their stations when
+        // the order changes, and change the watch as it ends. Meals: they are called to table, and from it
+        // (LIF-05).
+        bells::step(self);
+        let watch = Some(bells::watch_at(self.craft.scene.clock.seconds()).0);
         let drum = self.orders.quarters != self.last_quarters;
         if drum {
             self.note(if self.orders.quarters { "The drum beats to quarters." } else { "Stand down from quarters." }, false);
@@ -711,6 +770,7 @@ impl Ship {
         if self.stock_cool <= 0.0 {
             self.stock_cool = STOCK_EVERY;
             self.take_stock();
+            self.share_the_wheel();
         }
         self.hear_orders(dt);
         self.settle_nerves(dt);

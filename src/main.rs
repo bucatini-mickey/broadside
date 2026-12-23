@@ -9,7 +9,7 @@
 //! `--demo <combat|boarding|line|crew|squadron|glass|fog|squall|dinner|parallax>` starts a demo (`broadside::demo`); with
 //! `--bench` or `--snapshot` it runs that demo headless. `--steady-wind` holds the wind as the
 //! scenario set it (the old constant wind), to compare a run with and without the weather;
-//! `--strip <secs>` prints the status strip's conning and weather rows every so many game seconds
+//! `--strip <secs>` prints the status strip's conning, watch and weather rows every so many game seconds
 //! of a bench. `--fog` lays a fog bank a few cables to windward of you in any scenario, `--squall` a
 //! squall that blows a gale a mile and a half to windward, and `--sail <0..1>` orders your sail.
 //! `--hour <0..24>` begins a scenario at that hour instead of ten in the forenoon (`--hour 11.95`: just
@@ -550,7 +550,7 @@ fn main() -> io::Result<()> {
         if let Some(number) = arg("--signal").and_then(|s| s.parse::<u8>().ok()) {
             g.ships[0].orders.signal = Some(Request { number, to: Addressee::Squadron, reply: false });
         }
-        // --strip <secs>: the status strip's conning and weather rows, every so many game seconds.
+        // --strip <secs>: the status strip's conning, watch and weather rows, every so many game seconds.
         let strip_every = arg("--strip").and_then(|s| s.parse::<f64>().ok()).filter(|s| *s >= SECS);
         let mut strip: Vec<String> = Vec::new();
         let t = Instant::now();
@@ -561,7 +561,7 @@ fn main() -> io::Result<()> {
             g.tick();
             if let Some(every) = strip_every {
                 if (k + 1) % (every / SECS).round().max(1.0) as u32 == 0 {
-                    strip.push(format!("  strip: {} | {}", screen::conning_line(&g), screen::weather_line(&g)));
+                    strip.push(format!("  strip: {} | {} | {}", screen::conning_line(&g), screen::watch_line(g.you()), screen::weather_line(&g)));
                 }
             }
         }
@@ -585,6 +585,10 @@ fn main() -> io::Result<()> {
             let m = s.morale();
             let (how, minds) = screen::morale_report(&m, 200);
             println!("  mood: the {}, spirits {:+.3}. {how} {minds}", s.name, m.spirits);
+        }
+        // Her time: how often her bell was struck, and how her watch and her glass stand (LIF-02).
+        for s in g.ships.iter().filter(|s| s.bell.times > 0) {
+            println!("  bells: the {} struck hers {} time(s), the last by {}. {}", s.name, s.bell.times, s.bell.struck_by.as_deref().unwrap_or("nobody"), screen::watch_line(s));
         }
         // The meals her people have had, and what is left in the hold (LIF-05, SHP-11).
         for s in g.ships.iter().filter(|s| s.mess.served + s.mess.missed > 0) {

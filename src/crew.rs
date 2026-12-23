@@ -6,6 +6,7 @@
 //! generated whole; how many are put aboard as creatures is capped for very
 //! large ships (the rest are counted, not simulated, until needed).
 
+use crate::bells;
 use crate::melee::{Arms, Fray, Weapon};
 use crate::mess::{Ate, Errand, Tot};
 use crate::mood::{Character, Feeling, Mood, Why};
@@ -103,6 +104,12 @@ impl Role {
             Role::Cook => Rgb(230, 190, 120),
         }
     }
+
+    /// He has the deck day and night, whichever watch it is. (The two quartermasters sleep turn about:
+    /// `Ship::share_the_wheel`.)
+    pub fn always_on_deck(self) -> bool {
+        matches!(self, Role::Captain | Role::Lieutenant | Role::Midshipman | Role::Helmsman)
+    }
 }
 
 struct Background {
@@ -180,14 +187,15 @@ pub struct Person {
     /// The last meal he had, and his last grog (`mess`).
     pub ate: Option<Ate>,
     pub tot: Option<Tot>,
-    /// He is off for a drink, at the scuttlebutt or the grog tub (`mess`).
+    /// He is off for a drink, at the scuttlebutt or the grog tub (`mess`), or to strike the bell (`bells`).
     pub errand: Option<Errand>,
 }
 
-/// Whether it is the starboard watch that has the deck at this hour, or the larboard: four hours and
-/// four hours about, from midnight. (The dog watches, which will turn the days about, go here: LIF-02.)
-pub fn starboard_has_the_deck(hour: f64) -> bool {
-    (hour / 4.0) as i32 % 2 == 0
+/// Whether it is the starboard watch that has the deck at a time (seconds from the midnight that began day 1),
+/// or the larboard: watch and watch about, the starboard first (LIF-01). There are seven watches in the day
+/// (`bells::WATCHES`), so that what the one has today the other has tomorrow.
+pub fn starboard_has_the_deck(now: f64) -> bool {
+    bells::watch_at(now).0.rem_euclid(2) == 0
 }
 
 /// The other six traits of legacy `11` (0..1, 0.5 is the common run of men).

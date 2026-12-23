@@ -5,6 +5,7 @@
 //! - `data`: ship classes from `data/ships/*.yaml`
 //! - `hull`: a ship's grid, decks, fittings and stations, built from her class
 //! - `stores`: what is in the hold: every cask, bag and barrel with its contents, stowed and drawn down
+//! - `bells`: the watches of the day, the half-hour glass and the ship's bell
 //! - `mess`: meals at fixed hours, eaten by watches at the mess tables out of the casks; the scuttlebutt
 //! - `crew`: her company: names, backgrounds, skills, roles; men aboard as creatures
 //! - `mood`: what a man feels at what happens, by his character, and how it fades
@@ -29,6 +30,7 @@
 //! - `demo`: the demos, scenarios set up so something worth seeing happens at once
 
 pub mod ai;
+pub mod bells;
 pub mod board;
 pub mod contacts;
 pub mod crew;

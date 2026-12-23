@@ -84,12 +84,12 @@ impl Demo {
             Demo::Combat => "Two 38-gun frigates. You are at quarters, the mark named and the guns firing as they bear; your first lieutenant has the deck (L to take it).",
             Demo::Boarding => "Two brigs, fouled rail to rail. Your boarders are away: cutlass, pike and pistol, the enemy's bill turning out, until one deck is lost.",
             Demo::Line => "A 74 against a 74, at quarters. Look below (PgDn) at the lower gundeck, its crews working the drill out of sight of the sea.",
-            Demo::Crew => "A frigate on passage at 11:57, the larboard watch below in their hammocks. At noon the watch changes, and the one that comes off goes to its dinner; beat to quarters (b) and watch the bill.",
+            Demo::Crew => "A frigate on passage at 11:57, the larboard watch below in their hammocks. At noon eight bells are struck, the watch changes, and the one that comes off goes to its dinner; beat to quarters (b) and watch the bill.",
             Demo::Squadron => "Your sloop and two brigs against two brigs. The SIGNALS panel is open: make No. 2 (form line), then No. 1 (engage).",
             Demo::Glass => "Your sloop sights a brig and a cutter. The glass is up and held on the brig: Tab for the next ship, arrows to sweep, Esc to put it down.",
             Demo::Fog => "A fog bank rolls down on your sloop. It has just taken the brig in company, who cannot read your signal; a frigate is coming down on you, and loses you in it.",
             Demo::Squall => "Your sloop chases a brig, both under all plain sail, and a squall is coming down the wind on you. Take in sail in time, or hold on as she does and see what carries away.",
-            Demo::Dinner => "A brig on passage, a minute and a half before noon. Hands go to dinner by watches: the tables are slung between decks, and every man's beef, biscuit and grog comes out of a cask in the hold. Splice the mainbrace (G), or put them on short allowance (r).",
+            Demo::Dinner => "A brig on passage, a minute and a half before noon. The half-hour glass is turned, eight bells are struck, and hands go to dinner by watches: the tables are slung between decks, and every man's beef, biscuit and grog comes out of a cask in the hold. Splice the mainbrace (G), or put them on short allowance (r).",
             Demo::Parallax => "A frigate on passage, seen with depth: her masts run up from the deck, the yards and sails stand over it and swell with height, and slide past as you walk. P puts the flat plan back.",
         }
     }
@@ -121,7 +121,8 @@ impl Demo {
             Demo::Crew => &[
                 "DEMO. A frigate on passage. The CREW panel (2) lists every man: role, state, fifteen skills (0-9).",
                 "Look at: up/down picks a man; his sheet shows what he feels and why (nothing much, until he has had his dinner), his watch, gun, mess, friend, grudges, temper and pulse. Enter finds him aboard.",
-                "At noon (12:00) the watch changes: the watch below turns out of the hammocks and the other goes below to its dinner (PgDn: the gundeck).",
+                "Look at: the strip under the chart, its second row: which watch it is and who has the deck, the bells last struck, and the half-hour glass running out.",
+                "At noon (12:00) the glass is turned, eight bells are struck and the watch changes: the watch below turns out of the hammocks and the other goes below to its dinner (PgDn: the gundeck).",
                 "Try: b beats to quarters and every man runs to his station; PgUp/PgDn levels; l to look at anything; m to walk the decks as the captain.",
             ],
             Demo::Squadron => &[
@@ -149,6 +150,7 @@ impl Demo {
             ],
             Demo::Dinner => &[
                 "DEMO. A brig on passage. You are looking at her orlop, the deck under the open one, where her people sleep and mess. At noon hands are piped to dinner.",
+                "Look at: the strip under the chart, its second row. The half-hour glass has a minute and a half to run. When it is out the quartermaster turns it, a boy strikes eight bells, two by two, and the watch changes. (PgUp for the deck: the glass is the 8 before the wheel, the bell the A abaft the foremast.)",
                 "Look at: the tables are slung and the watch below sits down to them by messes, the officers aft in the cabin. PgUp: the other watch has the deck. At half past twelve they change over.",
                 "Look at: SHIP (5) has what is in the hold and for how many days. PgDn twice shows the casks, and once more the rum, right aft: l and the arrows look into one, and say what is left in it. CREW (2) has every man's hunger and thirst, how much he wants a drink, when he last ate, and how content his dinner and his grog have left him.",
                 "Try: G splices the mainbrace. A tub of grog (an amber U) is set by the mainmast (PgUp) and the messes come to it in turn for half a pint of rum a man; watch the CREW list turn content, and the rum in the hold go down by a day.",
