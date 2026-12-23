@@ -10,9 +10,15 @@
 //! (`Captain::hear`, `Held`; `signals`). Before any of it come the wind and the
 //! canvas: he takes in sail for a squall in as good time as his seamanship and
 //! his caution tell him ([`shorten_sail`]).
+//!
+//! He breaks off when he has had enough (CAP-09, [`Captain::stands`]): when she is
+//! as badly hurt as he will let her be, which is the less the more careful he is,
+//! and the less the lower her people's spirits are (`morale`, PSY-06). He goes by
+//! how they have been for the last minute, not by how they look as a broadside
+//! strikes. He comes back when they have taken heart, if she is not too badly hurt.
 
 use crate::crew::Person;
-use crate::mood::Event;
+use crate::mood::{Event, LIFTED};
 use crate::rigging;
 use crate::ship::{wrap, Fire, Note, Ship};
 use crate::signals::{self, Addressee, Effect, Request, Signal};
@@ -55,6 +61,27 @@ pub struct Held {
     pub acted: bool,
 }
 
+/// Why a captain has had enough of an action (CAP-09).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Enough {
+    /// She is as badly hurt as he would ever let her be.
+    pub hurt: bool,
+    /// How he finds her people (`Captain::heart`).
+    pub heart: f32,
+}
+
+impl Enough {
+    pub fn words(self) -> &'static str {
+        match (self.hurt, self.heart) {
+            (true, h) if h < 0.0 => "she is badly hurt and her people have lost heart",
+            (true, _) => "she is badly hurt",
+            (_, h) if h < 0.0 => "her people have lost heart",
+            (_, h) if h < LIFTED => "she is hurt and her people waver",
+            _ => "she is hurt",
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Captain {
     pub skill: f32,
@@ -71,6 +98,11 @@ pub struct Captain {
     pub lost_for: f32,
     /// The signal that holds him, if any.
     pub held: Option<Held>,
+    /// How he finds her people: their spirits (`Ship::spirits`), as they have been for the last [`TEMPER`]
+    /// seconds. He takes them to be good until he sees otherwise.
+    pub heart: f32,
+    /// He has broken off by his own judgement, and why.
+    pub enough: Option<Enough>,
     /// He has hove her to on a signal and must put her under way again when it lapses.
     heaved: bool,
 }
@@ -88,8 +120,31 @@ impl Captain {
             next_think: 0.0,
             lost_for: 0.0,
             held: None,
+            heart: LIFTED,
+            enough: None,
             heaved: false,
         }
+    }
+
+    /// How badly hurt he will let her be (`hurt`, 0..1) before he breaks off, while her people are in good
+    /// spirits: the careful captain the less.
+    pub fn bears(&self) -> f32 {
+        0.55 - 0.3 * self.caution
+    }
+
+    /// And as her people are (CAP-09): the lower their spirits, the less. It is halved for so much of a
+    /// fall in them, 0.07 with the slackest of captains and 0.13 with the strictest, who holds his people to
+    /// it longest. But a ship that is hardly hurt ([`HARDLY_HURT`]) no captain gives up for a fright.
+    pub fn stands(&self) -> f32 {
+        let low = (LIFTED - self.heart).max(0.0);
+        (self.bears() * 0.5f32.powf(low / (0.07 + 0.06 * self.discipline))).max(HARDLY_HURT)
+    }
+
+    /// Has he had enough, with her as badly hurt as this? Once he has broken off he does not come back for
+    /// a little less than made him go: she must be well within what he will stand ([`COMES_BACK`]).
+    fn has_enough(&self, hurt: f32) -> Option<Enough> {
+        let stands = self.stands() * if self.enough.is_some() { COMES_BACK } else { 1.0 };
+        (hurt > stands).then(|| Enough { hurt: hurt > self.bears(), heart: self.heart })
     }
 
     /// How long before a squall strikes he takes in sail for it (seconds, SAIL-12): a careful seaman two
@@ -127,7 +182,8 @@ impl Captain {
             Mission::Station(..) => "keeping station",
             Mission::Struck => "struck",
         };
-        format!("{m}; skill {:.0}%, wit {:.0}%, dash {:.0}%, caution {:.0}%, obedience {:.0}%", self.skill * 100.0, self.wit * 100.0, self.dash() * 100.0, self.caution * 100.0, self.discipline * 100.0)
+        let why = self.enough.map(|e| format!(", {}", e.words())).unwrap_or_default();
+        format!("{m}{why}; skill {:.0}%, wit {:.0}%, dash {:.0}%, caution {:.0}%, obedience {:.0}%", self.skill * 100.0, self.wit * 100.0, self.dash() * 100.0, self.caution * 100.0, self.discipline * 100.0)
     }
 }
 
@@ -196,6 +252,8 @@ pub fn command(cap: &mut Captain, ship: &mut Ship, others: &[Contact], sea: &Sea
         ship.orders.heave_to = false;
         cap.heaved = false;
     }
+    // How are her people? He takes their temper as the last minute has left it (PSY-06).
+    cap.heart += (ship.spirits() - cap.heart) * (dt / TEMPER).min(1.0);
     // Is the deck lost? Boarders in number, and few of his own left on it.
     let (own, foe) = crate::melee::deck_strength(ship);
     if foe >= 3 && foe >= 2 * own + 2 {
@@ -207,6 +265,9 @@ pub fn command(cap: &mut Captain, ship: &mut Ship, others: &[Contact], sea: &Sea
         ship.struck = true;
         cap.mission = Mission::Struck;
         ship.notes.push(crate::ship::Note { text: format!("The deck is lost; {} strikes her colours!", ship.name), urgent: true });
+    }
+    if cap.mission == Mission::Struck {
+        cap.enough = None;
     }
     cap.next_think -= dt;
     if cap.next_think <= 0.0 {
@@ -324,6 +385,14 @@ pub const CHASE_LEAVE: f32 = 450.0;
 /// Seconds the deck must be lost before even the boldest captain strikes.
 pub const LOST_SECS: f32 = 12.0;
 
+/// Seconds over which a captain takes the temper of her people (PSY-06): a broadside that strikes home
+/// terrifies nearly all of them, but it is over in a minute, and he does not go by that alone.
+pub const TEMPER: f32 = 60.0;
+/// A ship is hardly hurt that has not a tenth of all the matter with her that there could be (`hurt`).
+pub const HARDLY_HURT: f32 = 0.1;
+/// A captain who has broken off comes back into action when she is within this part of what he will stand.
+pub const COMES_BACK: f32 = 0.7;
+
 /// Metres astern of the ship that signalled that a captain keeps when told to
 /// form line of battle (the legacy 200 m), for each ship before him in the line.
 pub const LINE_GAP: f32 = 200.0;
@@ -351,6 +420,11 @@ fn decide(cap: &mut Captain, ship: &mut Ship, others: &[Contact], boarders: usiz
         .map(|c| (c, (c.x - me.0).hypot(c.y - me.1)))
         .filter(|(_, r)| *r < 8000.0)
         .min_by(|a, b| a.1.total_cmp(&b.1));
+    // Has he had enough (CAP-09)? Not a thing he asks himself while she is fast alongside an enemy: a boarding
+    // is fought out (BRD-03, BRD-07), and once she is clear he sees how they stand.
+    let h = hurt(ship);
+    let enough = if ship.fast { cap.enough } else { cap.has_enough(h) };
+    cap.enough = None;
     // A signal he has read comes before his own judgement (SIG-03).
     if let Some(h) = cap.held {
         let leader = others.iter().find(|c| c.id == h.from && c.faction == ship.faction && !c.struck).map(|c| c.id);
@@ -380,7 +454,6 @@ fn decide(cap: &mut Captain, ship: &mut Ship, others: &[Contact], boarders: usiz
             _ => {}
         }
     }
-    let h = hurt(ship);
     let mine = crate::crew::boarding_party(&ship.people, &|i| ship.able(&ship.people[i]), 999).len();
     cap.mission = match enemy {
         None => Mission::Cruise,
@@ -390,7 +463,8 @@ fn decide(cap: &mut Captain, ship: &mut Ship, others: &[Contact], boarders: usiz
                 ship.struck = true;
                 ship.notes.push(crate::ship::Note { text: format!("{} strikes her colours!", ship.name), urgent: true });
                 Mission::Struck
-            } else if h > 0.55 - 0.3 * cap.caution {
+            } else if enough.is_some() {
+                cap.enough = enough;
                 Mission::Flee(c.id)
             } else if r < 1500.0 && h < 0.35 && (c.hurt > 0.45 || (c.fighters * 2 < mine)) && mine * 5 >= c.fighters * 4 && cap.dash() > 0.45 {
                 // She is crippled or short of hands, and we have the men: lay her aboard.

@@ -12,8 +12,8 @@
 //! fatigue, hurt hands and legs, and fear. The force of the blow comes from
 //! the weapon, the striker's strength and a little from his skill.
 //!
-//! Will to fight (a stand-in: no morale model exists yet, see
-//! `docs/MECHANICS.md` PSY rows): one number per man, from his bravery and
+//! Will to fight (a stand-in, see `docs/MECHANICS.md` PSY rows; not to be
+//! taken for the ship's `morale`): one number per man, from his bravery and
 //! discipline, lowered by pain, blood lost, fatigue and the fear that is in
 //! him (`mood`: of gunfire, at his own wounds, at a friend's or a messmate's
 //! fall). Below [`BREAK`] he loses heart and runs from the enemy; he rallies
@@ -150,7 +150,7 @@ pub struct Fray {
 
 /// His will to fight, 0..1: bravery and discipline, less pain, blood lost
 /// and fatigue, and the fear that is in him (`mood`, PSY-02).
-/// (See the module notes: this is the stand-in for morale.)
+/// (See the module notes: this is a stand-in.)
 pub fn will(bravery: f32, discipline: f32, fear: f32, c: &Creature) -> f32 {
     let base = 0.2 + 0.55 * bravery + 0.25 * discipline - 0.35 * fear * (1.0 - 0.6 * discipline);
     let wounds = 0.09 * c.caps.pain.clamp(0.0, 8.0) + 0.9 * (1.0 - c.caps.blood).max(0.0);

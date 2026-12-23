@@ -142,6 +142,8 @@ pub struct Ship {
     /// Fog or rain hides her mark from the guns: they are not laid, and hold their fire at will (ENV-22).
     /// Set by the game every tick.
     pub blind: bool,
+    /// She is fouled with an enemy (`foul`): there is a boarding on, or soon will be. Set by the game every tick.
+    pub fast: bool,
     /// The signal locker: a signal asked for and not yet in hand, the one a hand is hoisting,
     /// the one flying, the hoists of other ships she is making out, and what she has made out
     /// (the last few: who made it, which number) (SIG-02, SIG-05).
@@ -252,6 +254,7 @@ impl Ship {
             stock_cool: 0.0,
             told: None,
             blind: false,
+            fast: false,
             asked: None,
             hoisting: None,
             flying: None,
@@ -744,10 +747,12 @@ impl Ship {
     }
 
     /// Can a man see what goes on outside her? From the open deck he can, and from the guns, through her
-    /// ports; not from the decks under them, nor in his sleep.
+    /// ports; not from the decks under them, nor in his sleep. (One who is not embarked is where the drill
+    /// takes him to be: at quarters, at his gun if he has one, and otherwise below.)
     pub fn sees_out(&self, p: &Person) -> bool {
+        let Some(id) = p.thing else { return self.orders.quarters && p.gun.is_some() };
         let guns = self.layout.guns.iter().map(|g| g.pos.z).min().unwrap_or(self.layout.deck_z);
-        let eyes = p.thing.and_then(|id| self.craft.scene.life.get(id)).is_some_and(|c| !c.out && !c.mind.asleep && c.caps.sight > 0.0);
+        let eyes = self.craft.scene.life.get(id).is_some_and(|c| !c.out && !c.mind.asleep && c.caps.sight > 0.0);
         eyes && self.pos_of(p).is_some_and(|at| at.z >= guns)
     }
 

@@ -9,9 +9,9 @@
 //! and nothing ever fills him altogether. Then each feeling fades at a rate of its own: fear in a
 //! minute or two, anger in some minutes, contentment in half an hour, grief in an hour and more.
 //!
-//! Fear is one of them, and as yet the only one that does anything: it slows the drill and saps the
-//! will to fight (PSY-02). A ship's morale is to be made of the balance of them all, [`Mood::spirits`]
-//! (PSY-06).
+//! Fear is one of them, and the only one that tells on his own work: it slows the drill and saps the will
+//! to fight (PSY-02). The balance of them all is his spirits ([`Mood::spirits`]), and those of all her
+//! people together are the ship's morale (`morale`, PSY-06), which her captain goes by.
 //!
 //! What feeds them (PSY-05): gunfire near him (`Ship::hear_bang`), his own ship's guns (`Ship::step`) and
 //! her shot striking home (`Game::hits`); a wound of his own, what befalls his friend, his messmates and
@@ -21,9 +21,10 @@
 //! `Person::appraise` for one man, `Ship::appraise` for all her people.
 //!
 //! A stand-in. Nothing here is naval but the words of [`EVENTS`], and it belongs on the engine's `Mind`
-//! (`docs/STATUS.md`, "For Tachyon"). The game touches it in three places: `Person` (`character`,
-//! `appraise`, `fear`, `settle`), the CREW sheet ([`Mood::told`], [`Mood::spirits`]) and `mess::grumble`
-//! (how fast anger fades). With a mood in the engine those are what changes, and the two tables are what stays.
+//! (`docs/STATUS.md`, "For Tachyon"). The game touches it in four places: `Person` (`character`,
+//! `appraise`, `fear`, `settle`), the CREW sheet ([`Mood::told`], [`Mood::spirits`]), `morale`
+//! ([`Mood::spirits`], [`Mood::uppermost`]) and `mess::grumble` (how fast anger fades). With a mood in the
+//! engine those are what changes, and the two tables are what stays.
 
 use tachyon::prelude::Rgb;
 
@@ -55,6 +56,8 @@ impl Character {
 /// What a feeling is like.
 pub struct Nature {
     pub feeling: Feeling,
+    /// The word for it.
+    pub name: &'static str,
     /// Whether it lifts his spirits or lowers them.
     pub good: bool,
     /// Seconds in which it fades to about a third of what it was.
@@ -67,19 +70,19 @@ pub struct Nature {
 }
 
 /// How many feelings there are.
-const KINDS: usize = 7;
+pub const KINDS: usize = 7;
 
 /// The feelings, by their number. How long they last and what makes more or less of them is the old
 /// game's (`legacy/src/broadside/sim/people`), but for fear, which is PSY-02's: it leaves a steady man
 /// sooner than a loose one.
 pub static NATURES: [Nature; KINDS] = [
-    Nature { feeling: Feeling::Fear, good: false, fades: |c| 1.0 / (0.015 + 0.017 * c.discipline), share: |c| (1.2 - c.bravery) / 0.7, words: ["uneasy", "afraid", "terrified"], colour: Rgb(96, 150, 230) },
-    Nature { feeling: Feeling::Anger, good: false, fades: |_| 240.0, share: |c| (0.6 + c.temper) / 1.1, words: ["vexed", "angry", "furious"], colour: Rgb(232, 96, 80) },
-    Nature { feeling: Feeling::Grief, good: false, fades: |_| 2400.0, share: |c| (1.3 - c.resilience) / 0.8, words: ["sad", "grieving", "stricken"], colour: Rgb(160, 100, 190) },
-    Nature { feeling: Feeling::Shame, good: false, fades: |_| 1200.0, share: |c| (1.3 - c.resilience) / 0.8, words: ["abashed", "ashamed", "mortified"], colour: Rgb(230, 140, 60) },
-    Nature { feeling: Feeling::Pride, good: true, fades: |_| 900.0, share: |c| (0.6 + c.optimism) / 1.1, words: ["pleased", "proud", "exultant"], colour: Rgb(232, 196, 96) },
-    Nature { feeling: Feeling::Hope, good: true, fades: |_| 1800.0, share: |c| (0.6 + c.optimism) / 1.1, words: ["hopeful", "confident", "elated"], colour: Rgb(140, 200, 120) },
-    Nature { feeling: Feeling::Contentment, good: true, fades: |_| 1200.0, share: |c| (0.6 + c.optimism) / 1.1, words: ["at ease", "content", "happy"], colour: Rgb(255, 240, 190) },
+    Nature { feeling: Feeling::Fear, name: "fear", good: false, fades: |c| 1.0 / (0.015 + 0.017 * c.discipline), share: |c| (1.2 - c.bravery) / 0.7, words: ["uneasy", "afraid", "terrified"], colour: Rgb(96, 150, 230) },
+    Nature { feeling: Feeling::Anger, name: "anger", good: false, fades: |_| 240.0, share: |c| (0.6 + c.temper) / 1.1, words: ["vexed", "angry", "furious"], colour: Rgb(232, 96, 80) },
+    Nature { feeling: Feeling::Grief, name: "grief", good: false, fades: |_| 2400.0, share: |c| (1.3 - c.resilience) / 0.8, words: ["sad", "grieving", "stricken"], colour: Rgb(160, 100, 190) },
+    Nature { feeling: Feeling::Shame, name: "shame", good: false, fades: |_| 1200.0, share: |c| (1.3 - c.resilience) / 0.8, words: ["abashed", "ashamed", "mortified"], colour: Rgb(230, 140, 60) },
+    Nature { feeling: Feeling::Pride, name: "pride", good: true, fades: |_| 900.0, share: |c| (0.6 + c.optimism) / 1.1, words: ["pleased", "proud", "exultant"], colour: Rgb(232, 196, 96) },
+    Nature { feeling: Feeling::Hope, name: "hope", good: true, fades: |_| 1800.0, share: |c| (0.6 + c.optimism) / 1.1, words: ["hopeful", "confident", "elated"], colour: Rgb(140, 200, 120) },
+    Nature { feeling: Feeling::Contentment, name: "contentment", good: true, fades: |_| 1200.0, share: |c| (0.6 + c.optimism) / 1.1, words: ["at ease", "content", "happy"], colour: Rgb(255, 240, 190) },
 ];
 
 impl Feeling {
@@ -192,6 +195,9 @@ const FAINTEST: f32 = 0.002;
 pub const NOTICED: f32 = 0.05;
 pub const PLAIN: f32 = 0.25;
 pub const STRONG: f32 = 0.6;
+/// The balance of what a man feels ([`Mood::spirits`]) that puts him in good spirits; as much the other
+/// way, and he is in low ones.
+pub const LIFTED: f32 = 0.06;
 
 /// One feeling as he has it: how strong (0..1), and the two things that have most to do with it, the
 /// first of them first, each with how much of it is theirs.
@@ -287,6 +293,12 @@ impl Mood {
     pub fn spirits(&self) -> f32 {
         let sum: f32 = self.felt.iter().zip(&NATURES).map(|(f, n)| if n.good { f.much } else { -f.much }).sum();
         (sum / 3.0).clamp(-1.0, 1.0)
+    }
+
+    /// What he feels most strongly, if it is strong enough to show, and what he puts it down to.
+    pub fn uppermost(&self) -> Option<(Feeling, Option<Event>)> {
+        let (f, n) = self.felt.iter().zip(&NATURES).max_by(|a, b| a.0.much.total_cmp(&b.0.much))?;
+        (f.much >= NOTICED).then(|| (n.feeling, f.why[0].0.map(|w| w.event)))
     }
 
     /// What he feels strongly enough for it to show, the strongest first.

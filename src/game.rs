@@ -1,7 +1,7 @@
 //! The world at sea: ships, the sea itself, shot in flight, and what each
 //! hit does to timber and to men.
 
-use crate::ai::{self, Captain, Contact};
+use crate::ai::{self, Captain, Contact, Enough, Mission};
 use crate::contacts::{Book, Fix, Kind};
 use crate::crew::Role;
 use crate::data::{self, ShipClass};
@@ -12,7 +12,7 @@ use crate::foul::{self, Foul};
 use crate::glass;
 use crate::melee;
 use crate::mess;
-use crate::mood::Event;
+use crate::mood::{Event, LIFTED};
 use crate::rigging::{self, Gave};
 use crate::screen::points;
 use crate::ship::{wrap, Fire, Mark, Ship};
@@ -396,6 +396,10 @@ impl Game {
         self.sea.step(dt, self.wind);
         // Each ship has the wind where she is: the general wind with the puff or lull on her, or a squall's.
         let airs: Vec<(f32, f32)> = self.ships.iter().map(|s| self.weather.at(s.craft.x, s.craft.y)).collect();
+        for i in 0..self.ships.len() {
+            let enemy = |f: &Foul| self.ships[f.a].faction != self.ships[f.b].faction;
+            self.ships[i].fast = self.fouled(i).is_some_and(enemy);
+        }
         // Captains decide (by the general wind: they do not plan by the puffs, but in a squall they have its wind to steer by), each on what his own lookouts have seen (CAP-07).
         let truth: Vec<Contact> = self.ships.iter().map(|s| Contact { id: s.id, x: s.craft.x, y: s.craft.y, heading: s.craft.heading, vx: s.craft.vx, vy: s.craft.vy, faction: s.faction, struck: s.struck, hurt: ai::hurt(s), fighters: crate::crew::boarding_party(&s.people, &|i| s.able(&s.people[i]), 999).len(), seen: true }).collect();
         for i in 0..self.ships.len() {
@@ -406,7 +410,11 @@ impl Game {
             let squall = self.weather.squalls.gust(self.ships[i].craft.x, self.ships[i].craft.y) > 0.2;
             let wind = if squall { airs[i] } else { self.wind };
             if let Some(cap) = self.captains[i].as_mut() {
+                let was = cap.enough;
                 ai::command(cap, &mut self.ships[i], &contacts, &self.sea, wind, dt);
+                if was.is_some() != cap.enough.is_some() {
+                    self.had_enough(i, was);
+                }
             }
         }
         // Ships work: helm, sail, guns. Guns cannot be laid on a mark that fog or rain hides.
@@ -721,6 +729,22 @@ impl Game {
         for (t, c) in lines {
             self.say(t, c);
         }
+    }
+
+    /// The captain of ship `i` has just broken off the action, or has come back to it (`was`: why he had
+    /// kept away till now) (CAP-09): the log says so, if you can see her.
+    fn had_enough(&mut self, i: usize, was: Option<Enough>) {
+        let Some(cap) = self.captains[i].as_ref().filter(|_| self.in_sight(i)) else { return };
+        let who = if i == 0 { "Your lieutenant".into() } else { format!("The {}", self.ships[i].name) };
+        let line = match (cap.enough, cap.mission) {
+            (Some(why), _) => format!("{who} breaks off the action: {}.", why.words()),
+            (None, Mission::Engage(_) | Mission::Chase(_) | Mission::Board(_)) => {
+                let heart = if was.is_some_and(|w| w.heart < LIFTED) { ": her people have taken heart" } else { "" };
+                format!("{who} comes back into the action{heart}.")
+            }
+            _ => return,
+        };
+        self.say(line, URGENT);
     }
 
     /// The officer of the watch on the wind (ENV-08): a shift as it comes round and once it has,

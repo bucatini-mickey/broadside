@@ -21,6 +21,7 @@ use crate::game::Game;
 use crate::glass::{self, Glass};
 use crate::mess;
 use crate::mood;
+use crate::morale::Morale;
 use crate::rig;
 use crate::rigging;
 use crate::ship::{wrap, Fire, Ship};
@@ -988,9 +989,6 @@ fn health(ship: &Ship, id: Option<ThingId>) -> (String, Rgb) {
     }
 }
 
-/// The balance of what a man feels (`Mood::spirits`) that puts him in good spirits or in low ones.
-const LIFTED: f32 = 0.06;
-
 /// What a man on his feet feels, the strongest first (PSY-03): of the dead and the senseless there is
 /// nothing to tell.
 fn feelings(ship: &Ship, p: &Person) -> Vec<mood::Told> {
@@ -1056,8 +1054,8 @@ fn draw_crew(f: &mut Frame, g: &Game, ui: &mut Ui, r: Rect) {
         let told = feelings(you, p);
         let spirits = match p.mood.spirits() {
             _ if told.is_empty() => "",
-            s if s < -LIFTED => ", in low spirits",
-            s if s > LIFTED => ", in good spirits",
+            s if s < -mood::LIFTED => ", in low spirits",
+            s if s > mood::LIFTED => ", in good spirits",
             _ => "",
         };
         for l in ui::wrap(&format!("{} \"{}\", {}{spirits}", p.name(), p.meaning, p.role.name()), r.w.max(8) as usize) {
@@ -1372,8 +1370,64 @@ pub fn stores_report(ship: &Ship, width: i32) -> Vec<(String, bool)> {
     out
 }
 
-fn draw_ship_info(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
+/// How many cells of the SHIP panel show a ship's people by what is uppermost in them.
+const MINDS_WIDE: i32 = 24;
+
+/// How a ship's people are, for the SHIP panel (PSY-06), `width` cells wide: a word for it, and how many are
+/// in good spirits and in low ones; and what is on their minds ([`minds`]).
+pub fn morale_report(m: &Morale, width: i32) -> (String, String) {
+    let count = |n: usize| if n == 0 { "none".to_string() } else { n.to_string() };
+    let are = if m.good == 1 { "is" } else { "are" };
+    let how = format!("Morale: {}. Of the {} on their feet {} {are} in good spirits, {} in low.", m.word(), m.men, count(m.good), count(m.low));
+    let how = if m.men == 0 || how.chars().count() as i32 > width - 2 { morale_line(m) } else { how };
+    (how, minds(m, width - MINDS_WIDE - 4))
+}
+
+/// The same in few words: "Morale: low; 0 of 57 in good spirits, 42 in low".
+fn morale_line(m: &Morale) -> String {
+    let counts = format!("; {} of {} in good spirits, {} in low", m.good, m.men, m.low);
+    format!("Morale: {}{}", m.word(), if m.men == 0 { "" } else { &counts })
+}
+
+/// What is uppermost in how many of her people, the commonest first, and what most of those put it down to,
+/// for as many as goes into `width`: "fear 412 (gunfire), grief 33".
+fn minds(m: &Morale, width: i32) -> String {
+    let told = m.told();
+    let list = |whys: usize| -> String {
+        let one = |(i, (f, n, why)): (usize, &(mood::Feeling, usize, &str))| format!("{} {n}{}", f.nature().name, if i < whys { format!(" ({why})") } else { String::new() });
+        told.iter().enumerate().map(one).collect::<Vec<_>>().join(", ")
+    };
+    if told.is_empty() {
+        return "nothing much on their minds".into();
+    }
+    (0..=told.len()).rev().map(list).find(|l| l.chars().count() as i32 <= width).unwrap_or_else(|| list(0))
+}
+
+/// Her people as a row of `w` cells, each so many of them, by what is uppermost in them, in its own colour:
+/// what weighs on them from the left, what lifts them from the right, and between the two those with
+/// nothing much on their minds.
+fn draw_minds(f: &mut Frame, x: i32, y: i32, w: i32, m: &Morale, bg: Rgb) {
+    f.fill(Rect::new(x, y, w, 1), Cell::new('-', Rgb(60, 64, 72), bg));
+    let (mut left, mut right) = (0, w);
+    for (n, &(men, _)) in mood::NATURES.iter().zip(&m.minds) {
+        // (A few men of six hundred still show.)
+        let wide = ((men as f32 * w as f32 / m.men.max(1) as f32).round() as i32).max((men > 0) as i32).min(right - left);
+        if n.good {
+            right -= wide;
+        }
+        f.fill(Rect::new(x + if n.good { right } else { left }, y, wide, 1), Cell::new('=', n.colour, bg));
+        if !n.good {
+            left += wide;
+        }
+    }
+}
+
+/// The SHIP panel line by line, and on which of the lines each ship's people stand in a row
+/// ([`draw_minds`]). When there are more ships than it has room for they are closed up (`close` 1), and
+/// then the others' morale is told in a line as well (2).
+fn ship_lines(g: &Game, width: i32, t: &Theme, close: u8) -> (Vec<(String, Rgb)>, Vec<(usize, Morale)>) {
     let mut lines: Vec<(String, Rgb)> = Vec::new();
+    let mut rows = Vec::new();
     // The wind and the sea first, so that a long list of ships does not push them off the panel.
     lines.push((wind_report(g), weather::SKY));
     let you = g.you();
@@ -1382,8 +1436,10 @@ fn draw_ship_info(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
     let st = g.sea.state();
     let (rising, springs) = g.sea.tide_phase();
     lines.push((format!("Sea {:.1} m, {:.0} s; swell {:.1} m. Tide {:+.1} m and {} ({:.0}% springs).", st.hs, st.tp, st.swell_hs, g.sea.tide(), if rising { "rising" } else { "falling" }, springs * 100.0), t.text));
-    lines.push((String::new(), t.text));
     for (i, s) in g.ships.iter().enumerate() {
+        if i == 0 || close == 0 {
+            lines.push((String::new(), t.text));
+        }
         let c = &s.class;
         let who = if i == 0 { "Yours".to_string() } else { format!("{}", g.cultures[s.faction as usize].adjective) };
         lines.push((format!("{who}: the {} \"{}\", {} ({})", s.name, s.meaning, c.name, c.rate), if i == 0 { t.title } else { Rgb(240, 160, 130) }));
@@ -1395,20 +1451,44 @@ fn draw_ship_info(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
         };
         lines.push((format!("  {:.1} m x {:.1} m, draught {:.2} m, {} guns; {fit} fit, {hurt} hurt, {dead} dead; {state}", c.length_m, c.beam_m, s.craft.draft(), s.guns.len()), t.text));
         lines.push((format!("  {:.0} t of water in her, {} shot holes, {} guns dismounted; heel {:+.0}", s.craft.water_inside / 1000.0, s.craft.holes.len(), s.guns.iter().filter(|g| g.disabled).count(), s.craft.roll.to_degrees()), t.dim));
+        let m = s.morale();
+        let colour = if m.spirits <= -mood::LIFTED { t.warn } else if m.spirits >= mood::LIFTED { t.good } else { t.text };
+        if close == 2 && i > 0 {
+            lines.push((format!("  {}: {}", morale_line(&m), minds(&m, 0)), colour));
+        } else {
+            let (how, why) = morale_report(&m, width);
+            lines.push((format!("  {how}"), colour));
+            rows.push((lines.len(), m));
+            lines.push((format!("{:w$}{why}", "", w = MINDS_WIDE as usize + 4), t.text));
+        }
         let amiss = s.rigging.amiss();
         if !amiss.is_empty() {
             lines.push((format!("  aloft: {}", amiss.join(", ")), t.warn));
         }
         if i == 0 {
-            lines.extend(stores_report(s, r.w).into_iter().map(|(l, low)| (l, if low { t.warn } else { Rgb(214, 192, 150) })));
+            lines.extend(stores_report(s, width).into_iter().map(|(l, low)| (l, if low { t.warn } else { Rgb(214, 192, 150) })));
         }
         if let Some(Some(cap)) = g.captains.get(i) {
-            lines.push((format!("  Captain {}: {}", s.captain().name(), cap.describe()), t.dim));
+            lines.push((format!("  Captain {}: {}", s.captain().name(), cap.describe()), if cap.enough.is_some() { t.warn } else { t.dim }));
         }
-        lines.push((String::new(), t.text));
     }
+    (lines, rows)
+}
+
+fn draw_ship_info(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
+    let mut close = 0;
+    let (lines, rows) = loop {
+        let all = ship_lines(g, r.w, t, close);
+        if close == 2 || all.0.len() as i32 <= r.h {
+            break all;
+        }
+        close += 1;
+    };
     for (k, (s, c)) in lines.iter().take(r.h as usize).enumerate() {
         f.text_clip(r.x, r.y + k as i32, r.w, s, *c, t.bg);
+    }
+    for (k, m) in rows.iter().filter(|(k, _)| (*k as i32) < r.h) {
+        draw_minds(f, r.x + 2, r.y + *k as i32, MINDS_WIDE.min(r.w - 2), m, t.bg);
     }
 }
 

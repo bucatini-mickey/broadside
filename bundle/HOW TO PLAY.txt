@@ -57,7 +57,8 @@ TIME
 PANELS
   2 CREW      up/down picks a man; his sheet is below: what he feels, why and for how
               long, then who he is; Enter finds him aboard
-  5 SHIP      the wind and sea, your ship, what is in her hold and for how many days
+  5 SHIP      the wind and sea; every ship and her people's morale; what is in your
+              hold and for how many days
   4 SIGNALS   up/down picks a signal, left/right to whom, Enter makes it
 
 THE DAY ABOARD
@@ -87,7 +88,20 @@ WHAT THE PEOPLE FEEL
   From day to day: his meals and his grog (contentment), short commons (anger, until
   he has a proper meal), a soaking (anger), a good sleep (contentment), and a signal
   of praise, No. 12, from the flagship (pride and hope, and less fear).
-  Only fear does anything yet: it slows his work and saps his will to fight.
+  Fear slows a man's work and saps his will to fight.
+
+MORALE
+  What a ship's people feel, all of them together, is her morale. SHIP (5) has it for
+  every ship, yours and the enemy's: a word for it, how many of them are in good
+  spirits and how many in low, and a row of her people coloured by what is uppermost
+  in each: blue fear, red anger, purple grief; gold pride, green hope, cream content.
+  Beside it is how many feel what, and why.
+  A captain has a point at which he breaks off: so many men, guns and so much water in
+  her. The lower his people's spirits, the sooner it comes. The log says so and why:
+  "her people have lost heart". If they take heart again he may come back. So hit her
+  hard and often, and see that yours give as good as they get; and a word of praise
+  (No. 12) in good time may keep a consort in the fight. Your lieutenant goes by your
+  people's morale when he has the deck (L). You are the captain, and do as you please.
 
 THE DEMOS: what to look at
   1 Combat - frigate duel
@@ -107,12 +121,14 @@ THE DEMOS: what to look at
       Two brigs fouled rail to rail; boarders away on both sides. Watch men cross
       at the rail, cutlass, pike and pistol on both decks, the defenders' bill
       turning out, men breaking and running. The log names every wound. When a
-      deck is lost her captain strikes (the game ends there). After some minutes of
-      it look at CREW (2): those who have lost a friend or a messmate are grieving,
-      and their sheets say for whom.
+      deck is lost her captain strikes (the game ends there). If she is cut free
+      first he usually breaks off: his people have lost heart (SHIP, 5). After some
+      minutes of it look at CREW (2): those who have lost a friend or a messmate are
+      grieving, and their sheets say for whom.
   3 74 against 74
       Two ships of the line. The view opens on your lower gundeck: PgUp/PgDn to
-      climb through the decks. Six hundred men; 5 SHIP shows both ships' state.
+      climb through the decks. Six hundred men; 5 SHIP shows both ships' state: watch
+      their morale fall as a broadside strikes home, and come round again.
   4 The ship and her people
       A frigate on passage at 11:57. CREW (2) lists every man with fifteen skills;
       his sheet shows what he feels, his watch, gun, mess, friend, grudge, temper.
@@ -173,7 +189,6 @@ THE DEMOS: what to look at
 
 NOT IN THIS BUILD
   Reefing, a jury rig for a lost topmast, shot in the rigging, what drink does to
-  a man at his work, a ship's morale (what grief, anger and pride do), the
-  surgeon, tacking as an evolution, a campaign. And the pumps: on a long sail (over 20
-  minutes on the ship's clock) a cutter, a sloop or a frigate slowly fills with
-  water and goes down. See STATUS.md.
+  a man at his work, mutiny, the surgeon, tacking as an evolution, a campaign. And
+  the pumps: on a long sail (over 20 minutes on the ship's clock) a cutter, a sloop
+  or a frigate slowly fills with water and goes down. See STATUS.md.

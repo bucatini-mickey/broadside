@@ -102,6 +102,7 @@ impl Demo {
                 "Look at: the gun crews on the ship pane working the nine-step drill (ORDERS, 3: each gun's step).",
                 "Look at: CREW (2): the list says who is afraid. up/down picks a man: his sheet has what he feels, why, and how long it will last him. The brave take it better than the timid.",
                 "Look at: when a man is hit (the log names him), his friend's sheet, and a messmate's: they are the sadder for it, at once if they saw it, or when word reaches them.",
+                "Look at: SHIP (5): morale, yours and hers: how many are in good spirits and how many in low, and what is on their minds. When hers have lost heart her captain breaks off, and the log says so.",
                 "Look at: the chart, her line of fire (+) and the fall of shot called in the log (over, short, to the left).",
                 "Look at: the strip under the chart: the wind drifts and gusts (a puff, a lull) and now and then comes round; the log says when.",
                 "Try: p asks a gun captain where his shot would fall; t takes up the glass, Tab holds her; space pauses; . faster.",
@@ -115,7 +116,7 @@ impl Demo {
             Demo::Line => &[
                 "DEMO. Your first lieutenant has the deck (L: you take it). The view is the lower gundeck: PgUp/PgDn change level.",
                 "Look at: the gun crews below working by lantern; men hurt by splinters; dismounted guns (ORDERS, 3).",
-                "Try: t for the glass; 5 for both ships' state (water in her, guns, men); . for faster time.",
+                "Try: t for the glass; 5 for both ships' state (water in her, guns, men, and their morale); . for faster time.",
             ],
             Demo::Crew => &[
                 "DEMO. A frigate on passage. The CREW panel (2) lists every man: role, state, fifteen skills (0-9).",
@@ -125,7 +126,7 @@ impl Demo {
             ],
             Demo::Squadron => &[
                 "DEMO. The SIGNALS panel (4) is open. up/down chooses a signal, left/right to whom, Enter makes it.",
-                "Try: No. 2 (form line) to the squadron, then No. 1 (engage); No. 8 asks a ship to report her damage, and No. 12 (well done) puts heart into her people.",
+                "Try: No. 2 (form line) to the squadron, then No. 1 (engage); No. 8 asks a ship to report her damage, and No. 12 (well done) puts heart into her people: a captain whose people have lost heart (SHIP, 5) breaks off.",
                 "Look at: a hand bends the flags on (8-20 s), each consort's lookout reads them by range (log), and her captain acts by his discipline.",
                 "Try: b to beat to quarters, n to name a mark, f to fire as they bear; L lets your lieutenant fight your own ship.",
             ],
@@ -215,6 +216,11 @@ pub fn setup(d: Demo, seed: u64) -> (Game, Ui) {
             you.orders.target = Some(1);
             you.orders.fire = Fire::AtWill;
             lieutenant(&mut g, true);
+            // Her captain means to fight it out. (Frigates fill as they sail, `docs/STATUS.md`, and with
+            // water in her a careful man would break off at the first fright.)
+            if let Some(c) = g.captains[1].as_mut().filter(|_| d == Demo::Combat) {
+                (c.caution, c.discipline) = (0.2, 0.9);
+            }
             if d == Demo::Line {
                 let you = g.you();
                 ui.level = you.layout.deck_z - you.class.gundecks().len() as i32;

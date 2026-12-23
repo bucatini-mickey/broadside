@@ -8,6 +8,7 @@
 //! - `mess`: meals at fixed hours, eaten by watches at the mess tables out of the casks; the scuttlebutt
 //! - `crew`: her company: names, backgrounds, skills, roles; men aboard as creatures
 //! - `mood`: what a man feels at what happens, by his character, and how it fades
+//! - `morale`: how a ship's people are, all told: what each of them feels, added up
 //! - `tidings`: what befalls a man, which of his shipmates see it and which hear of it; a soaking, a good sleep
 //! - `drill`: the gun drill, step by step
 //! - `board`: boarders away: the quarter bill's party crosses between fouled ships
@@ -43,6 +44,7 @@ pub mod hull;
 pub mod melee;
 pub mod mess;
 pub mod mood;
+pub mod morale;
 pub mod rig;
 pub mod rigging;
 pub mod screen;
