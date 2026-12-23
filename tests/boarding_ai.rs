@@ -146,3 +146,30 @@ fn a_bold_captain_lays_a_crippled_ship_aboard() {
     }
     assert!(fouled > 0, "at least once she is laid aboard");
 }
+
+/// Two ships of one side that run foul of each other in company do not board one another, but cut free and
+/// fight on. (They used to send their boarders over, who were among friends and stood about her deck, and
+/// nobody cut her free while they were there: she lay fast to her consort for the rest of the action.)
+#[test]
+fn consorts_that_run_foul_of_each_other_cut_free_and_send_nobody_over() {
+    let mut g = Game::new(Scenario::Squadron, 5);
+    let (x, y) = (g.ships[1].craft.x, g.ships[1].craft.y);
+    for (i, k) in [1usize, 2].into_iter().enumerate() {
+        let s = &mut g.ships[k];
+        (s.craft.x, s.craft.y, s.craft.vx, s.craft.vy, s.craft.heading, s.craft.yaw_rate) = (x + 11.0 * i as f32, y, -0.5 * i as f32, 0.0, 0.0, 0.0);
+        (s.orders.sail, s.set) = (0.0, 0.0);
+    }
+    let (mut fouled, mut parted) = (None, None);
+    for t in 0..(240.0 / SECS) as usize {
+        g.tick();
+        if !g.fouls.is_empty() {
+            fouled.get_or_insert(t);
+            assert!(board::foreigners(&g.ships[1], 2).is_empty() && board::foreigners(&g.ships[2], 1).is_empty(), "nobody goes over");
+        } else if fouled.is_some() {
+            parted = Some(t);
+            break;
+        }
+    }
+    let secs = (parted.expect("they never part") - fouled.expect("they never foul")) as f64 * SECS;
+    assert!(secs < 150.0, "clear of each other in {secs:.0} s");
+}

@@ -1260,16 +1260,18 @@ impl Game {
         let mut lines: Vec<String> = Vec::new();
         for f in &mut fouls {
             // Captains not under the player's hand cut free once they have had enough.
+            let enemies = self.ships[f.a].faction != self.ships[f.b].faction;
             for k in [f.a, f.b] {
                 let s = &mut self.ships[k];
-                // A captain with the stronger party sends it over before he thinks of cutting free.
+                // A captain with the stronger party sends it over before he thinks of cutting free: to an enemy,
+                // not to a consort he has run foul of.
                 let other = if k == f.a { f.b } else { f.a };
                 let mine = crate::crew::boarding_party(&s.people, &|i| s.able(&s.people[i]), 999).len();
                 let theirs = crate::crew::boarding_party(&self.ships[other].people, &|i| self.ships[other].able(&self.ships[other].people[i]), 999).len();
                 // His own boarders still on her deck are not to be left behind: he does not cut free while they are there.
                 let across = board::foreigners(&self.ships[other], k).len();
                 let s = &mut self.ships[k];
-                if self.captains[k].is_some() && !s.player && !s.struck && self.time - f.since >= board::AI_RESOLVE && mine * 5 >= theirs * 4 && f.party[(k != f.a) as usize].is_none() {
+                if self.captains[k].is_some() && !s.player && !s.struck && enemies && self.time - f.since >= board::AI_RESOLVE && mine * 5 >= theirs * 4 && f.party[(k != f.a) as usize].is_none() {
                     s.orders.boarders_away = true;
                 }
                 if self.captains[k].as_ref().is_some_and(|c| c.mission != crate::ai::Mission::Repel) && !s.player && !s.struck && across == 0 && self.time - f.since >= foul::AI_PATIENCE + if s.orders.boarders_away { 60.0 } else { 0.0 } {
