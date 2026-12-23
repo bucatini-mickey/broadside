@@ -58,6 +58,7 @@ Write-Launcher "Demo 7 - Fog.bat" "fog demo" "--demo fog"
 Write-Launcher "Demo 8 - A squall.bat" "squall demo" "--demo squall"
 Write-Launcher "Demo 9 - Dinner at noon.bat" "dinner demo" "--demo dinner"
 Write-Launcher "Demo 10 - Masts and sails (parallax).bat" "parallax demo" "--demo parallax"
+Write-Launcher "Demo 11 - Going about (tack and wear).bat" "going-about demo" "--demo tack"
 
 Set-Content -Encoding ascii -Path (Join-Path $dir "VERSION.txt") -Value "Broadside $branch $commit, built $(Get-Date -Format 'yyyy-MM-dd HH:mm') on $env:COMPUTERNAME"
 

@@ -38,6 +38,7 @@ THE SCREEN
 YOU GIVE ORDERS; YOUR PEOPLE CARRY THEM OUT
   a d / A D   alter course 5 / 30 degrees      x   steady as she goes
   w s         more / less sail                 H   heave to / get under way
+  v           ready about: tack her            V   wear ship
   b           beat to quarters / stand down    n   name your mark (next enemy)
   f           fire as they bear / hold fire    [ ] larboard / starboard broadside
   p           ask a gun captain where his shot would fall
@@ -46,6 +47,24 @@ YOU GIVE ORDERS; YOUR PEOPLE CARRY THEM OUT
   G           splice the mainbrace: an extra tot of grog for every man
   L           your lieutenant takes the deck and fights her / you take it back
   S S         strike your colours
+
+GOING ABOUT
+  A square-rigger lies no nearer the wind than about six points (67 degrees), a cutter
+  50. To get up to windward she has to go from one tack to the other. The top row of
+  the strip says what she is doing, and the LOG gives each word as it is given.
+  v   Tacking: her bow goes through the wind. The hands run to the braces, the helm goes
+      down, the after yards swing round, then the head yards. Two to four minutes, and
+      she loses little ground; but she needs way on her. With too little sail set, or
+      too much sea for her size, she misses stays and falls back on the tack she was on,
+      or hangs in irons, going astern, until the hands have boxed her off.
+      ORDERS (3) says beforehand whether she is likely to stay. More sail helps (w): in a
+      fresh breeze fighting sail is not enough for a cutter, a brig or a sloop.
+      v again before the helm goes down belays it.
+  V   Wearing: her stern goes through the wind, the long way round. It does not fail, but
+      she loses a cable or more to leeward (200 to 300 m): mind what lies there.
+  If you order a course on the other tack your officers call the hands by themselves,
+  and choose the way. The enemy's captains, and your lieutenant, do the same. An enemy
+  in irons is a sitting target.
 
 LOOKING
   t / T       take up the glass / look by eye. Arrows sweep and tilt, + - the field,

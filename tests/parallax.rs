@@ -64,7 +64,7 @@ fn it_is_off_until_asked_for() {
     assert!(ui.aloft.all().next().is_none() && ui.view.shown(0, 0).is_none());
     for d in DEMOS {
         let (_, ui) = setup(d, 1805);
-        assert_eq!(ui.view.parallax > 0.0, d == Demo::Parallax, "{d:?}");
+        assert_eq!(ui.view.parallax > 0.0, matches!(d, Demo::Parallax | Demo::Tack), "{d:?}");
     }
     ui.toggle_parallax();
     assert_eq!(ui.view.parallax, PARALLAX);

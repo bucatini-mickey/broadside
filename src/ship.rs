@@ -7,6 +7,7 @@
 //! beat to quarters; every man goes to his station along the decks and
 //! ladders, and the guns are fought by whoever reached them.
 
+use crate::about::{self, About};
 use crate::bells::{self, Bell};
 use crate::crew::{self, Person, Role};
 use crate::data::ShipClass;
@@ -80,6 +81,9 @@ pub struct Orders {
     /// Heave her to: the foretopsail laid aback against the main and her head held about five
     /// points off the wind, so that she lies nearly still (SAIL-10).
     pub heave_to: bool,
+    /// Put her about, by the bow or by the stern (SAIL-08, SAIL-09, `about`): taken up at once, or dropped if she
+    /// cannot; onto the course ordered if it is on the other tack, else to lie there as she lies here.
+    pub about: Option<about::Way>,
     /// A signal to make: a hand is found to bend it on and hoist it (SIG-02).
     pub signal: Option<Request>,
     /// Two thirds of everything to be served out to the people, from the next meal until it is countermanded;
@@ -121,6 +125,15 @@ pub struct Ship {
     pub press: f32,
     /// How far she heels (radians, + starboard side down) with the waves averaged out of it.
     pub heel: f32,
+    /// Going about, while she is (SAIL-08, SAIL-09); what she has done of it, all told; and when she last
+    /// missed stays (s of her clock), if she has not been about since.
+    pub about: Option<About>,
+    pub gone_about: about::Tally,
+    pub missed: Option<f64>,
+    /// When she last had the ground under her (s of her clock).
+    pub touched: Option<f64>,
+    /// What the rest can see of it, for the game to tell of a ship in sight.
+    pub seen: Vec<about::Seen>,
     /// The squall she has to reckon with, as far as her own lookouts have seen it coming (ENV-04).
     /// Set by the game every tick.
     pub coming: Option<Coming>,
@@ -152,6 +165,8 @@ pub struct Ship {
     pub blind: bool,
     /// She is fouled with an enemy (`foul`): there is a boarding on, or soon will be. Set by the game every tick.
     pub fast: bool,
+    /// She is fouled with a ship, friend or enemy, and cannot be worked. Set by the game every tick.
+    pub fouled: bool,
     /// The signal locker: a signal asked for and not yet in hand, the one a hand is hoisting,
     /// the one flying, the hoists of other ships she is making out, and what she has made out
     /// (the last few: who made it, which number) (SIG-02, SIG-05).
@@ -242,13 +257,18 @@ impl Ship {
             crew_kinds,
             people: Vec::new(),
             guns,
-            orders: Orders { course: Some(heading), sail: 0.75, quarters: false, fire: Fire::Hold, target: None, cut_free: false, boarders_away: false, heave_to: false, signal: None, short_allowance: false, mainbrace: false },
+            orders: Orders { course: Some(heading), sail: 0.75, quarters: false, fire: Fire::Hold, target: None, cut_free: false, boarders_away: false, heave_to: false, about: None, signal: None, short_allowance: false, mainbrace: false },
             set: 0.75,
             rigging: Rigging::new(class, seed),
             gave: Vec::new(),
             felt: 0.0,
             press: 0.0,
             heel: 0.0,
+            about: None,
+            gone_about: about::Tally::default(),
+            missed: None,
+            touched: None,
+            seen: Vec::new(),
             coming: None,
             stores,
             mess: Mess::default(),
@@ -265,6 +285,7 @@ impl Ship {
             told: None,
             blind: false,
             fast: false,
+            fouled: false,
             asked: None,
             hoisting: None,
             flying: None,
@@ -460,6 +481,13 @@ impl Ship {
             if self.player && p.role == Role::Captain {
                 continue;
             }
+            // (A man at the braces is not called away till she is about: then everybody is sent where he should be.)
+            if p.errand.as_ref().is_some_and(|e| e.on == Business::Braces) {
+                if let Some(a) = self.about.as_mut() {
+                    a.wanted_elsewhere = true;
+                    continue;
+                }
+            }
             self.people[i].errand = None;
             let seat = seats.get(i).copied().flatten();
             let on_deck = quarters || p.role.always_on_deck() || (dining && p.role == Role::Cook) || p.starboard_watch == deck;
@@ -643,7 +671,7 @@ impl Ship {
         }
     }
 
-    fn physique(&self, p: &Person) -> (f32, f32) {
+    pub(crate) fn physique(&self, p: &Person) -> (f32, f32) {
         match p.thing.and_then(|id| self.craft.scene.life.get(id)) {
             Some(c) => (0.45 * c.caps.grasp + 0.35 * c.caps.grasp.min(c.caps.moving) + 0.2 * c.caps.moving, c.needs.fatigue),
             None => (1.0, 0.2),
@@ -776,6 +804,7 @@ impl Ship {
         self.settle_nerves(dt);
         tidings::step(self);
         self.signal_work(dt);
+        about::step(self, dt, sea, wind);
         self.steer(dt, wind);
         self.make_sail(dt, wind);
         self.heel += (self.craft.roll - self.heel) * (dt / HEEL_SECS).min(1.0);
@@ -895,7 +924,8 @@ impl Ship {
             Some(q) => {
                 let err = wrap(course - self.craft.heading);
                 let skill = q.skill("helm");
-                let want = (1.3 * err - (3.0 + 2.0 * skill) * self.craft.yaw_rate).clamp(-0.6, 0.6);
+                // (Going about, he puts the helm where he is told.)
+                let want = about::helm(self, wind).unwrap_or((1.3 * err - (3.0 + 2.0 * skill) * self.craft.yaw_rate).clamp(-0.6, 0.6));
                 // A green hand puts the helm over late and in jerks.
                 let rate = (0.4 + skill) * dt;
                 self.rudder += (want - self.rudder).clamp(-rate, rate);
@@ -953,14 +983,19 @@ impl Ship {
         // Fore-and-aft sails sheeted to the wind on the lee side.
         let rel = wrap(ay.atan2(ax) - (fwd.1.atan2(fwd.0)));
         let sheet = ((PI - rel.abs().min(PI)) * 0.5).clamp(0.1, 1.45) * if rel > 0.0 { -1.0 } else { 1.0 };
+        // Going about, the yards are where the hands have hauled them, and her head sheets fly or are held aback.
+        let off = wrap((-(ax * stb.0 + ay * stb.1)).atan2(-(ax * fwd.0 + ay * fwd.1)));
+        let (head, after) = about::brace(self, square, m, off, dt).unwrap_or((square, square));
+        let sheets = about::sheets(self, wind);
         let heave = self.orders.heave_to;
         let backed = if self.class.rig() == crate::data::Rig::Cutter { "jib" } else { "fore" };
         for f in self.craft.foils.iter_mut().filter(|f| f.medium == tachyon::craft::Medium::Air) {
             f.set = set;
-            if matches!(f.name.as_str(), "fore" | "main" | "mizzen") {
-                f.angle = square;
-            } else {
-                f.angle = sheet;
+            match f.name.as_str() {
+                "fore" => f.angle = head,
+                "main" | "mizzen" => f.angle = after,
+                "jib" => (f.angle, f.set) = (sheets.jib_at.unwrap_or(sheet), set * sheets.jib),
+                _ => (f.angle, f.set) = (sheets.spanker_at.unwrap_or(sheet), set * sheets.spanker),
             }
             // Hove to: the headsails and the spanker come in (a cutter keeps her main).
             if heave && self.class.rig() != crate::data::Rig::Cutter && !matches!(f.name.as_str(), "fore" | "main" | "mizzen") {

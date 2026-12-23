@@ -264,6 +264,8 @@ pub enum Business {
     Grog,
     Bell,
     Sleep,
+    /// The braces, when she goes about (`about`).
+    Braces,
 }
 
 /// He is off to the scuttlebutt, the grog tub, the bell or his hammock: what he goes back to afterwards, and how
@@ -850,8 +852,8 @@ fn look_round(ship: &mut Ship, now: f64, dt: f32) {
             continue;
         };
         if let Some(on) = going {
-            // (Who is off to the bell or to his hammock is called back by those who sent him: `bells`, `Ship`.)
-            if matches!(on, Business::Bell | Business::Sleep) {
+            // (Who is off to the bell, his hammock or the braces is called back by those who sent him: `bells`, `Ship`, `about`.)
+            if matches!(on, Business::Bell | Business::Sleep | Business::Braces) {
                 continue;
             }
             // (A mess stands two deep about the tub.)

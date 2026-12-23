@@ -1,6 +1,7 @@
 //! The world at sea: ships, the sea itself, shot in flight, and what each
 //! hit does to timber and to men.
 
+use crate::about::Seen;
 use crate::ai::{self, Captain, Contact, Enough, Mission};
 use crate::contacts::{Book, Fix, Kind};
 use crate::crew::Role;
@@ -399,6 +400,7 @@ impl Game {
         for i in 0..self.ships.len() {
             let enemy = |f: &Foul| self.ships[f.a].faction != self.ships[f.b].faction;
             self.ships[i].fast = self.fouled(i).is_some_and(enemy);
+            self.ships[i].fouled = self.fouled(i).is_some();
         }
         // Captains decide (by the general wind: they do not plan by the puffs, but in a squall they have its wind to steer by), each on what his own lookouts have seen (CAP-07).
         let truth: Vec<Contact> = self.ships.iter().map(|s| Contact { id: s.id, x: s.craft.x, y: s.craft.y, heading: s.craft.heading, vx: s.craft.vx, vy: s.craft.vy, faction: s.faction, struck: s.struck, hurt: ai::hurt(s), fighters: crate::crew::boarding_party(&s.people, &|i| s.able(&s.people[i]), 999).len(), seen: true }).collect();
@@ -675,6 +677,11 @@ impl Game {
         self.ground.resize(self.ships.len(), Ground::default());
         let in_sight: Vec<bool> = (0..self.ships.len()).map(|i| self.in_sight(i)).collect();
         for (i, s) in self.ships.iter_mut().enumerate() {
+            // Another ship going about, or failing to (SAIL-08): of your own your people's notes tell.
+            for seen in s.seen.drain(..).filter(|_| i > 0 && in_sight[i]) {
+                let bad = !matches!(seen, Seen::Goes(_));
+                lines.push((format!("The {} {}{}", s.name, seen.words(), if bad { "!" } else { "." }), if bad { Rgb(255, 200, 120) } else { Rgb(200, 200, 210) }));
+            }
             for n in s.notes.drain(..) {
                 if i == 0 || n.urgent {
                     lines.push((n.text, if n.urgent { Rgb(255, 200, 120) } else { Rgb(200, 200, 210) }));
@@ -756,7 +763,7 @@ impl Game {
             self.say(line, weather::SKY);
         }
         let Some(you) = self.ships.first() else { return };
-        let Some(course) = you.orders.course.filter(|_| !you.orders.heave_to && !you.struck && self.captains[0].is_none()) else {
+        let Some(course) = you.orders.course.filter(|_| !you.orders.heave_to && !you.struck && you.about.is_none() && self.captains[0].is_none()) else {
             self.headed = false;
             return;
         };

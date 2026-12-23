@@ -11,12 +11,18 @@
 //! canvas: he takes in sail for a squall in as good time as his seamanship and
 //! his caution tell him ([`shorten_sail`]).
 //!
+//! A course on the other tack costs him a tack or a wear (SAIL-08, SAIL-09), so he keeps the tack he is on until
+//! the other is a good deal better ([`sailable`]), and then says which it is to be ([`go_about`]): he tacks her if
+//! he thinks she will stay, by his caution, and wears her if not. When she has missed stays all the same he wears,
+//! unless the chances are far better than he would ask; and her people box her off if she is left in irons (`about`).
+//!
 //! He breaks off when he has had enough (CAP-09, [`Captain::stands`]): when she is
 //! as badly hurt as he will let her be, which is the less the more careful he is,
 //! and the less the lower her people's spirits are (`morale`, PSY-06). He goes by
 //! how they have been for the last minute, not by how they look as a broadside
 //! strikes. He comes back when they have taken heart, if she is not too badly hurt.
 
+use crate::about::{self, Step, Way};
 use crate::crew::Person;
 use crate::mood::{Event, LIFTED};
 use crate::rigging;
@@ -231,6 +237,7 @@ pub fn command(cap: &mut Captain, ship: &mut Ship, others: &[Contact], sea: &Sea
         cap.mission = Mission::Station(p.captor, PRIZE_GAP);
         cap.held = None;
         pursue(cap, ship, others, sea, wind, dt);
+        go_about(cap, ship, sea, wind);
         ship.orders.fire = Fire::Hold;
         ship.orders.quarters = false;
         ship.orders.boarders_away = false;
@@ -276,6 +283,7 @@ pub fn command(cap: &mut Captain, ship: &mut Ship, others: &[Contact], sea: &Sea
     }
     pursue(cap, ship, others, sea, wind, dt);
     obey(cap, ship);
+    go_about(cap, ship, sea, wind);
     shorten_sail(cap, ship);
 }
 
@@ -511,13 +519,14 @@ fn keep_station(cap: &Captain, ship: &mut Ship, lead: &Contact, gap: f32, others
     let dist = dx.hypot(dy);
     let slack = 40.0 + 120.0 * (1.0 - cap.skill);
     let mut want = if dist > 2.0 * slack { dx.atan2(-dy) } else { lead.heading };
-    // A place she cannot lay is not to be reached by flying from tack to tack: she holds the tack she is on,
-    // as close to it as she can lie (she does not yet work to windward by tacking: SAIL-08).
+    // A place she cannot lay she works up to (SAIL-08): close-hauled on the tack she is on, until the other lies
+    // so much nearer to it that it is worth going about.
     let from_wind = wind.0.atan2(-wind.1) + PI;
-    let close = pointing(ship);
-    if wrap(want - from_wind).abs() < close {
-        let side = if wrap(ship.craft.heading - from_wind) >= 0.0 { 1.0 } else { -1.0 };
-        want = from_wind + side * close;
+    let (close, off) = (pointing(ship), wrap(want - from_wind));
+    if off.abs() < close {
+        let side = lies(ship, from_wind).signum();
+        let gains = (side * close - off).abs() - (side * close + off).abs();
+        want = from_wind + if gains > GOES_ABOUT_FOR { -side } else { side } * close;
     }
     ship.orders.course = Some(sailable(want, ship, sea, wind));
     // Her place is ahead of him (along the leader's heading) while he is behind it.
@@ -589,20 +598,49 @@ pub fn pointing(ship: &Ship) -> f32 {
     if ship.class.rig() == crate::data::Rig::Cutter { 50f32 } else { 67f32 }.to_radians()
 }
 
+/// How much nearer (radians) a course on the other tack must lie to the one he wants before a captain goes about
+/// for it: it takes minutes, costs ground, and may fail.
+pub const GOES_ABOUT_FOR: f32 = 60.0 * PI / 180.0;
+
+/// Her head from the wind's eye (radians, + on the larboard tack), as a captain reckons it who lays her course:
+/// while she goes about, she is on the tack she is to come to.
+fn lies(ship: &Ship, from_wind: f32) -> f32 {
+    match &ship.about {
+        Some(a) if a.step != Step::Missed && !a.back => -a.from * pointing(ship),
+        _ => wrap(ship.craft.heading - from_wind),
+    }
+}
+
 /// The nearest course to `want` she can lay (nothing within 67 degrees of
-/// the wind for a square-rigger) with clear water ahead for a few cables.
+/// the wind for a square-rigger) with clear water ahead for a few cables; one
+/// that she would have to go about for only if it is so much the better
+/// ([`GOES_ABOUT_FOR`]).
 pub fn sailable(want: f32, ship: &Ship, sea: &Sea, wind: (f32, f32)) -> f32 {
     let from_wind = wind.0.atan2(-wind.1) + PI;
-    let close = pointing(ship);
+    let (close, rel) = (pointing(ship), lies(ship, from_wind));
     let draft = ship.craft.draft() + 1.5;
     let (x, y) = (ship.craft.x, ship.craft.y);
     let clear = |h: f32| (1..=16).all(|s| sea.water_depth(x + h.sin() * 30.0 * s as f32, y - h.cos() * 30.0 * s as f32) > draft);
+    let mut best: Option<(f32, f32)> = None;
     for k in 0..13 {
-        let step = 15f32.to_radians() * ((k + 1) / 2) as f32 * if k % 2 == 0 { 1.0 } else { -1.0 };
-        let h = want + step;
-        if wrap(h - from_wind).abs() >= close && clear(h) {
-            return h.rem_euclid(std::f32::consts::TAU);
+        let step = 15f32.to_radians() * ((k + 1) / 2) as f32;
+        let h = want + if k % 2 == 0 { step } else { -step };
+        let off = wrap(h - from_wind);
+        let costs = step + if about::crosses(rel, off).is_some() { GOES_ABOUT_FOR } else { 0.0 };
+        if best.map_or(true, |b| costs < b.0) && off.abs() >= close && clear(h) {
+            best = Some((costs, h));
         }
     }
-    want
+    best.map_or(want, |b| b.1.rem_euclid(std::f32::consts::TAU))
+}
+
+/// The course he has laid is on the other tack: he says how she is to go about. (By the stern, there is nothing
+/// to choose.) How sure he must be that she will stay is his caution.
+fn go_about(cap: &Captain, ship: &mut Ship, sea: &Sea, wind: (f32, f32)) {
+    let from_wind = wind.0.atan2(-wind.1) + PI;
+    let rel = wrap(ship.craft.heading - from_wind);
+    let across = ship.orders.course.is_some_and(|c| about::crosses(rel, wrap(c - from_wind)) == Some(Way::Tack));
+    if across && ship.about.is_none() && ship.orders.about.is_none() && !ship.orders.heave_to {
+        ship.orders.about = Some(about::choose(ship, sea, wind, 1.0 + 0.4 * cap.caution));
+    }
 }

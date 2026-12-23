@@ -39,9 +39,11 @@ pub enum Demo {
     Dinner,
     /// A frigate on passage seen with depth: the parallax view, her masts and sails over the deck.
     Parallax,
+    /// Your sloop by the wind: tack her, wear her, and see her miss stays.
+    Tack,
 }
 
-pub const DEMOS: [Demo; 10] = [Demo::Combat, Demo::Boarding, Demo::Line, Demo::Crew, Demo::Squadron, Demo::Glass, Demo::Fog, Demo::Squall, Demo::Dinner, Demo::Parallax];
+pub const DEMOS: [Demo; 11] = [Demo::Combat, Demo::Boarding, Demo::Line, Demo::Crew, Demo::Squadron, Demo::Glass, Demo::Fog, Demo::Squall, Demo::Dinner, Demo::Parallax, Demo::Tack];
 
 impl Demo {
     /// The word for it on the command line (`--demo combat`).
@@ -57,6 +59,7 @@ impl Demo {
             Demo::Squall => "squall",
             Demo::Dinner => "dinner",
             Demo::Parallax => "parallax",
+            Demo::Tack => "tack",
         }
     }
 
@@ -76,6 +79,7 @@ impl Demo {
             Demo::Squall => "A squall",
             Demo::Dinner => "Dinner at noon",
             Demo::Parallax => "Masts and sails: depth",
+            Demo::Tack => "Going about: tack and wear",
         }
     }
 
@@ -91,6 +95,7 @@ impl Demo {
             Demo::Squall => "Your sloop chases a brig, both under all plain sail, and a squall is coming down the wind on you. Take in sail in time, or hold on as she does and see what carries away.",
             Demo::Dinner => "A brig on passage, a minute and a half before noon. The half-hour glass is turned, eight bells are struck, and hands go to dinner by watches: the tables are slung between decks, and every man's beef, biscuit and grog comes out of a cask in the hold. Splice the mainbrace (G), or put them on short allowance (r).",
             Demo::Parallax => "A frigate on passage, seen with depth: her masts run up from the deck, the yards and sails stand over it and swell with height, and slide past as you walk. P puts the flat plan back.",
+            Demo::Tack => "Your sloop is by the wind. Press v: the hands run to the braces, the helm goes down, and the yards swing round as her bow goes through the wind, if she has way enough. V wears her instead, by the stern.",
         }
     }
 
@@ -163,6 +168,13 @@ impl Demo {
                 "Try: s once, to fighting sail: her courses are furled on their yards (w sets them again). b beats to quarters.",
                 "Try: m walks her decks as the captain: the masts and sails slide past. PgDn goes below, where the deck overhead cuts them away.",
             ],
+            Demo::Tack => &[
+                "DEMO. Your sloop is by the wind under all plain sail, as near it as she will lie. To get any further to windward she has to go about. Press v.",
+                "Look at: the hands run to the braces; the first row of the strip says how far she has got, and the LOG gives each word as it is given. At \"Mainsail haul!\" the after yards swing round (masts and yards are drawn: P puts them away), and at \"Let go and haul!\" the head yards. ORDERS (3) counts the hands, and says before you begin whether she is likely to stay.",
+                "Try: s three times, for topsails alone. Give her two minutes to lose her way, and press v again: she has not enough of it for this sea, and misses stays, or hangs in irons until they box her off.",
+                "Try: V wears her: by the stern, the long way round. It does not fail, and costs her a cable to leeward (some 200 m), where a tack costs a quarter of that.",
+                "Try: D until her course is on the other tack: your officers call the hands themselves, and choose the way. Press . to speed time up.",
+            ],
         }
     }
 }
@@ -203,6 +215,10 @@ pub fn setup(d: Demo, seed: u64) -> (Game, Ui) {
         }
         Demo::Parallax => {
             let i = crate::data::load_all().iter().position(|c| c.key == "frigate_38").unwrap_or(0);
+            Game::new(Scenario::FreeSailing(i), seed)
+        }
+        Demo::Tack => {
+            let i = crate::data::load_all().iter().position(|c| c.key == "sloop_18").unwrap_or(0);
             Game::new(Scenario::FreeSailing(i), seed)
         }
     };
@@ -306,6 +322,21 @@ pub fn setup(d: Demo, seed: u64) -> (Game, Ui) {
             ui.glass.follow(&g);
         }
         Demo::Parallax => {
+            ui.toggle_parallax();
+        }
+        Demo::Tack => {
+            // Close-hauled on the tack with more water ahead of it, and long enough on it to have gathered her way.
+            let (from, close) = (weather::from_of(g.wind), crate::ai::pointing(&g.ships[0]));
+            let (x, y, draft) = (g.ships[0].craft.x, g.ships[0].craft.y, g.ships[0].craft.draft());
+            let clear = |h: f32| (1..100).take_while(|k| g.sea.water_depth(x + h.sin() * 40.0 * *k as f32, y - h.cos() * 40.0 * *k as f32) > draft + 2.0).count();
+            let course = if clear(from + close) >= clear(from - close) { from + close } else { from - close };
+            let you = &mut g.ships[0];
+            you.craft.heading = course.rem_euclid(std::f32::consts::TAU);
+            you.orders.course = Some(you.craft.heading);
+            you.orders.sail = 1.0;
+            for _ in 0..200 {
+                g.tick();
+            }
             ui.toggle_parallax();
         }
     }

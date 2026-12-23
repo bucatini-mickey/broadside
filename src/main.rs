@@ -17,12 +17,14 @@
 //! `--panel crew --man <n>` snapshots the sheet of the `n`th man of the roll. `--parallax` turns on
 //! the ship pane's parallax view (`P` in the game), headless or not. `--short` puts your people on
 //! two-thirds allowance and `--splice` splices the mainbrace as a bench or a snapshot begins (`r`, `G`).
+//! `--tack` and `--wear` put her about a minute after it begins, when she has gathered way (`v`, `V`).
 
 
 use broadside::game::{Game as World_, Scenario, SECS};
 use broadside::glass::{self, Glass};
 use broadside::signals::{self, Addressee, Request};
 use broadside::{ai, data, demo, fall, mess, screen, stores, weather};
+use broadside::about::{self, Way};
 use broadside::demo::{Demo, DEMOS};
 use broadside::screen::{Mode, Panel, Ui};
 use broadside::ship::Fire;
@@ -251,6 +253,11 @@ impl App {
                 you.orders.heave_to = !you.orders.heave_to;
                 ui.message = if you.orders.heave_to { "Heave to: the foretopsail aback, her head held off the wind.".into() } else { "Fill the foretopsail: under way again.".into() };
             }
+            Key::Char(c @ ('v' | 'V')) => {
+                let way = if c == 'v' { Way::Tack } else { Way::Wear };
+                let wind = g.weather.at(you.craft.x, you.craft.y);
+                ui.message = if g.captains[0].is_some() { "Your lieutenant has the deck: he puts her about as he sees fit (L to take it).".into() } else { about::order(you, &g.sea, wind, way) };
+            }
             Key::Char('w') => you.orders.sail = (you.orders.sail + 0.25).min(1.0),
             Key::Char('s') => you.orders.sail = (you.orders.sail - 0.25).max(0.0),
             Key::Char('b') => you.orders.quarters = !you.orders.quarters,
@@ -477,6 +484,13 @@ fn steady_wind(g: &mut World_) {
     }
 }
 
+/// `--tack` and `--wear`: the word to put her about, a minute after a bench or a snapshot begins.
+fn put_about(g: &mut World_, tick: u32, tack: bool, wear: bool) {
+    if (tack || wear) && tick == (60.0 / SECS) as u32 {
+        g.ships[0].orders.about = Some(if tack { Way::Tack } else { Way::Wear });
+    }
+}
+
 /// `--short` and `--splice`: your people on two-thirds allowance, and the mainbrace spliced, from the first.
 fn orders_to_the_purser(g: &mut World_, short: bool, splice: bool) {
     let you = &mut g.ships[0].orders;
@@ -558,6 +572,7 @@ fn main() -> io::Result<()> {
             if flag("--board") && !g.fouls.is_empty() {
                 g.ships[0].orders.boarders_away = true;
             }
+            put_about(&mut g, k, flag("--tack"), flag("--wear"));
             g.tick();
             if let Some(every) = strip_every {
                 if (k + 1) % (every / SECS).round().max(1.0) as u32 == 0 {
@@ -683,7 +698,8 @@ fn main() -> io::Result<()> {
             ui.toggle_parallax();
         }
         let t = Instant::now();
-        for _ in 0..ticks {
+        for k in 0..ticks {
+            put_about(&mut g, k as u32, flag("--tack"), flag("--wear"));
             g.tick();
         }
         let per = t.elapsed().as_secs_f64() * 1000.0 / ticks.max(1) as f64;
@@ -759,5 +775,26 @@ mod tests {
         }
         // And the KEYS panel has them.
         assert!(screen::KEYS.iter().any(|k| k.0 == "r G"));
+    }
+
+    /// `v` and `V` (SAIL-08, SAIL-09) put her about, in every mode; not while your lieutenant has the deck.
+    #[test]
+    fn v_and_shift_v_put_her_about_in_every_mode() {
+        for mode in [Mode::Command, Mode::Walk, Mode::Look, Mode::Glass] {
+            for (key, way, said) in [('v', Way::Tack, "Ready about"), ('V', Way::Wear, "Wear ship")] {
+                let mut app = App::new(1805);
+                app.start_demo(Demo::Tack);
+                app.ui.as_mut().unwrap().mode = mode;
+                app.on_key(KeyEvent::plain(Key::Char(key)));
+                let (ui, g) = (app.ui.as_ref().unwrap(), app.game.as_mut().unwrap());
+                assert!(ui.message.starts_with(said) && ui.mode == mode, "{mode:?}: {}", ui.message);
+                g.tick();
+                assert_eq!(g.you().about.as_ref().map(|a| a.way), Some(way), "{mode:?}");
+                demo::lieutenant(g, true);
+                app.on_key(KeyEvent::plain(Key::Char(key)));
+                assert!(app.ui.as_ref().unwrap().message.starts_with("Your lieutenant has the deck"));
+            }
+        }
+        assert!(screen::KEYS.iter().any(|k| k.0 == "v V"));
     }
 }

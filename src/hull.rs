@@ -79,6 +79,9 @@ pub struct Layout {
     pub marines: Vec<Pos>,
     pub topmen: Vec<Pos>,
     pub waist: Vec<Pos>,
+    /// Where hands haul when she goes about (`about`), nearest the head of each file first: on the head braces
+    /// (a cutter's jib sheets), and on the after braces (her main sheet).
+    pub braces: [Vec<Pos>; 2],
     /// Where the watch below sleeps.
     pub berths: Vec<Pos>,
     /// Where the mess tables are slung at meals, forward to aft.
@@ -422,6 +425,11 @@ pub fn build(class: &ShipClass, x: f32, y: f32, heading: f32, seed: u64) -> Buil
     if layout.waist.len() < 6 {
         layout.waist = amidships(0.3, 0.8);
     }
+    // The head braces come down at the foot of the main mast and the after braces on the quarterdeck. The hands
+    // tail on to them in files along the deck, clear of the guns' crews.
+    let crews: Vec<Pos> = layout.guns.iter().flat_map(|g| g.crew.iter().copied()).collect();
+    let files = |from: f32, to: f32| -> Vec<Pos> { [-2, 2, -1, 1, -3, 3].iter().flat_map(|&dx| (at(from)..=at(to)).map(move |y| Pos::new(cx + dx, y, deck_z))).filter(|p| clear(p) && !crews.contains(p)).collect() };
+    layout.braces = if class.rig() == Rig::Cutter { [files(0.2, 0.42), files(0.5, 0.78)] } else { [files(0.4, 0.6), files(0.62, 0.85)] };
     layout.topmen.retain(clear);
     layout.officers.retain(clear);
     let berth_z = if gundecks.is_empty() { keel + hold } else { keel + hold + 1 };

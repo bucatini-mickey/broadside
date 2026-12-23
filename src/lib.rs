@@ -16,6 +16,7 @@
 //! - `melee`: hand-to-hand fighting: cutlass, pike, pistol; wounds, nerve
 //! - `foul`: ships that meet slowly are made fast, and cut apart by hands at the rails
 //! - `ship`: a ship in commission: orders, helm, sail, quarters, guns
+//! - `about`: tacking and wearing: evolutions the hands carry out step by step, and that can fail
 //! - `rigging`: how much canvas she can carry in how much wind, and what gives when she has more set
 //! - `ai`: captains for the ships you don't command
 //! - `game`: the world at sea, shot and its consequences, scenarios
@@ -29,6 +30,7 @@
 //! - `rig`: her masts, yards and sails, painted over the deck in the ship pane's parallax view (`P`)
 //! - `demo`: the demos, scenarios set up so something worth seeing happens at once
 
+pub mod about;
 pub mod ai;
 pub mod bells;
 pub mod board;

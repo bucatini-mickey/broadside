@@ -14,6 +14,7 @@
 //! | the keys worth keeping in front of you                       |
 //! ```
 
+use crate::about;
 use crate::bells::{self, BRASS, SAND};
 use crate::crew::{Person, Role, SKILLS};
 use crate::drill;
@@ -948,14 +949,15 @@ pub fn conning_line(g: &Game) -> String {
     let you = g.you();
     let here = g.weather.at(you.craft.x, you.craft.y);
     format!(
-        "{}  {} {:03.0}  {:.1} kn  {} {}{}",
+        "{}  {} {:03.0}  {:.1} kn  {} {}{}{}",
         weather::clock(g.time),
         points(you.craft.heading),
         you.craft.heading.rem_euclid(TAU).to_degrees(),
         you.craft.speed() * 1.944,
         beaufort(here.0.hypot(here.1)),
         wind_on(you.craft.heading, here),
-        if you.press > rigging::PRESSED { "  OVER-PRESSED" } else { "" }
+        if you.press > rigging::PRESSED { "  OVER-PRESSED" } else { "" },
+        you.about.as_ref().map_or(String::new(), |a| format!("  {}", a.words()))
     )
 }
 
@@ -1234,6 +1236,23 @@ pub fn needs_line(ship: &Ship, p: &Person) -> Option<(String, bool)> {
     Some((line, n.hunger > 0.6 || n.thirst > 0.6))
 }
 
+/// How she goes about, or whether she would (SAIL-08, SAIL-09): "In stays, mainsail haul: 41 s from the word; 30 hands
+/// at the braces of 32; the after yards 60% round, the head yards 0%".
+pub fn stays_line(g: &Game, t: &Theme) -> (String, Rgb) {
+    let you = g.you();
+    let Some(a) = &you.about else {
+        let wind = g.weather.at(you.craft.x, you.craft.y);
+        let done = you.gone_about;
+        let so_far = if done == about::Tally::default() { String::new() } else { format!(" (tacked {}, wore {}, missed stays {})", done.tacked, done.wore, done.missed) };
+        return (format!("Going about: v tacks, V wears; {}{so_far}", about::opinion(you, &g.sea, wind)), t.dim);
+    };
+    let ((told, there), (head, after)) = (a.muster(you), a.round());
+    let hands = if told > 0 { format!("; {there} of {told} hands at the braces") } else { String::new() };
+    let yards = if you.class.rig() == crate::data::Rig::Cutter { String::new() } else { format!("; after yards {:.0}% round, head yards {:.0}%", after * 100.0, head * 100.0) };
+    let bad = matches!(a.step, about::Step::Irons | about::Step::Missed);
+    (format!("Going about: {}, {:.0} s from the word{hands}{yards}", a.words(), a.secs), if bad { t.bad } else { t.warn })
+}
+
 fn draw_orders(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
     let you = g.you();
     let mut lines: Vec<(String, Rgb)> = Vec::new();
@@ -1248,6 +1267,7 @@ fn draw_orders(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
     if you.orders.heave_to {
         lines.push(("Hove to: the foretopsail aback, her head held off the wind.".into(), t.warn));
     }
+    lines.push(stays_line(g, t));
     let people = if you.orders.quarters { "the people are at their stations".to_string() } else { mess::words(you).map_or_else(|| the_watch(you), |m| format!("stood down; one watch is {m}, the other has the deck")) };
     lines.push((format!("Quarters: {people}"), t.text));
     if you.orders.short_allowance {
@@ -1601,11 +1621,12 @@ fn draw_ship_info(f: &mut Frame, g: &Game, r: Rect, t: &Theme) {
     }
 }
 
-pub const KEYS: [(&str, &str); 30] = [
+pub const KEYS: [(&str, &str); 31] = [
     ("a d / A D", "alter course 5 / 30 deg"),
     ("x", "steady as she goes"),
     ("B c", "boarders away / cut free (when fouled)"),
     ("w s", "more / less sail"),
+    ("v V", "ready about (tack) / wear ship"),
     ("H", "heave to / get under way"),
     ("b", "beat to quarters / stand down"),
     ("r G", "two-thirds allowance / splice the mainbrace"),
