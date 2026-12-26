@@ -327,7 +327,7 @@ impl Game {
         self.fog.lay(Bank::new(seed, at, from, across, along, top, visibility));
     }
 
-    fn add_ship(&mut self, class: &ShipClass, faction: u16, x: f32, y: f32, heading: f32, player: bool) {
+    pub(crate) fn add_ship(&mut self, class: &ShipClass, faction: u16, x: f32, y: f32, heading: f32, player: bool) {
         let id = self.ships.len();
         let seed = self.rng.next_u64();
         let cap = if player { 220 } else { 130 };

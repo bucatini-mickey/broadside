@@ -18,6 +18,9 @@
 //! the ship pane's parallax view (`P` in the game), headless or not. `--short` puts your people on
 //! two-thirds allowance and `--splice` splices the mainbrace as a bench or a snapshot begins (`r`, `G`).
 //! `--tack` and `--wear` put her about a minute after it begins, when she has gathered way (`v`, `V`).
+//!
+//! `--tutorial <squadron|duel|supplies>` starts a tutorial course (`broadside::tutor`), or with `--bench` or
+//! `--snapshot` (and `--ticks`) runs it headless; `--student` has the scripted student work through it, by the keys.
 
 
 use broadside::game::{Game as World_, Scenario, SECS};
@@ -26,10 +29,12 @@ use broadside::signals::{self, Addressee, Request};
 use broadside::{ai, data, demo, fall, mess, screen, stores, weather};
 use broadside::about::{self, Way};
 use broadside::demo::{Demo, DEMOS};
+use broadside::tutor::{self, Course, Student, Tutor, COURSES};
 use broadside::screen::{Mode, Panel, Ui};
 use broadside::ship::Fire;
 use std::io;
 use std::time::Instant;
+use tachyon::app::Game as _;
 use tachyon::prelude::*;
 use tachyon::ui::{self, panel, paragraph, Menu, Pick, Theme};
 
@@ -45,6 +50,7 @@ const TITLE: [&str; 6] = [
 enum State {
     Menu,
     Demos,
+    Tutorials,
     Ships,
     Help,
     Playing,
@@ -54,6 +60,9 @@ struct App {
     state: State,
     menu: Menu,
     demos: Menu,
+    tutorials: Menu,
+    /// The tutorial course being played, if one is.
+    tutor: Option<Tutor>,
     ships: Menu,
     game: Option<World_>,
     ui: Option<Ui>,
@@ -68,6 +77,7 @@ struct App {
 fn main_menu() -> Menu {
     Menu::new(vec![
         ("Demos: start here".into(), "Combat, boarding, a 74's lower gundeck, the ship and her people, a squadron by signal, the glass, fog, a squall, dinner and grog at noon, her masts and sails in depth: each set up so something happens at once, and the log says what to look at.".into()),
+        ("Tutorial: learn to command".into(), "Three courses: a squadron by signal, ship against ship, and stores and your people. Each lesson passes when you have done it, and the log and the line under the screen say what to do.".into()),
         ("Single action: brig against brig".into(), "Two 14-gun brigs off an island, a fresh breeze from the southward that will not stay there. Beat to quarters, close her, and fight her guns with yours.".into()),
         ("Frigate duel".into(), "Two 38-gun frigates, 284 men apiece: the classic single-ship action of the age.".into()),
         ("Against the odds".into(), "Your 18-gun sloop against a brig and a cutter that mean to take you between them.".into()),
@@ -84,7 +94,8 @@ impl App {
         let classes = data::load_all();
         let ships = Menu::new(classes.iter().map(|c| (format!("{} ({})", c.name, c.rate), format!("{:.1} m, {} guns, {} men. {}", c.length_m, c.total_guns(), c.max_crew, c.notes))).collect());
         let demos = Menu::new(DEMOS.iter().map(|d| (d.title().to_string(), d.blurb().to_string())).collect());
-        App { state: State::Menu, menu: main_menu(), demos, ships, game: None, ui: None, paused: false, speed: 2.0, theme: Theme::default(), seed, parallax: false }
+        let tutorials = Menu::new(COURSES.iter().map(|c| (c.title().to_string(), c.blurb().to_string())).collect());
+        App { state: State::Menu, menu: main_menu(), demos, tutorials, tutor: None, ships, game: None, ui: None, paused: false, speed: 2.0, theme: Theme::default(), seed, parallax: false }
     }
 
     fn start(&mut self, s: Scenario) {
@@ -95,6 +106,7 @@ impl App {
         }
         self.ui = Some(ui);
         self.game = Some(g);
+        self.tutor = None;
         self.state = State::Playing;
         self.paused = false;
         self.seed = self.seed.wrapping_add(1);
@@ -107,10 +119,45 @@ impl App {
         }
         self.ui = Some(ui);
         self.game = Some(g);
+        self.tutor = None;
         self.state = State::Playing;
         self.paused = false;
         self.speed = 2.0;
         self.seed = self.seed.wrapping_add(1);
+    }
+
+    /// A tutorial course (TUT-01). It opens paused, so that the first lesson can be read.
+    fn start_course(&mut self, c: Course) {
+        let (g, mut ui, tutor) = tutor::setup(c, self.seed);
+        if self.parallax && ui.view.parallax <= 0.0 {
+            ui.toggle_parallax();
+        }
+        self.ui = Some(ui);
+        self.game = Some(g);
+        self.tutor = Some(tutor);
+        self.state = State::Playing;
+        self.paused = true;
+        self.speed = 2.0;
+        self.seed = self.seed.wrapping_add(1);
+    }
+
+    /// The tutor looks at how things stand, after a tick or a key, and the line under the screen follows him.
+    fn school(&mut self) {
+        if let (State::Playing, Some(t), Some(g), Some(ui)) = (&self.state, self.tutor.as_mut(), self.game.as_mut(), self.ui.as_mut()) {
+            t.check(g, ui);
+            ui.lesson = Some(t.line());
+        }
+    }
+
+    /// The scripted student presses his keys (TUT-07).
+    fn study(&mut self, student: &mut Student) {
+        let keys = match (&self.game, &self.ui, &self.tutor) {
+            (Some(g), Some(ui), Some(t)) => student.keys(g, ui, t),
+            _ => Vec::new(),
+        };
+        for k in keys {
+            self.on_key(KeyEvent::plain(k));
+        }
     }
 
     fn play_key(&mut self, k: KeyEvent) -> Flow {
@@ -349,6 +396,7 @@ impl tachyon::app::Game for App {
                 g.tick();
             }
         }
+        self.school();
     }
 
     /// A left click on the ship pane looks at what was clicked.
@@ -365,18 +413,24 @@ impl tachyon::app::Game for App {
         match self.state {
             State::Menu => match self.menu.key(&k) {
                 Pick::Chosen(0) => self.state = State::Demos,
-                Pick::Chosen(1) => self.start(Scenario::Action),
-                Pick::Chosen(2) => self.start(Scenario::FrigateDuel),
-                Pick::Chosen(3) => self.start(Scenario::Odds),
-                Pick::Chosen(4) => self.start(Scenario::Squadron),
-                Pick::Chosen(5) => self.start(Scenario::TheLine),
-                Pick::Chosen(6) => self.state = State::Ships,
-                Pick::Chosen(7) => self.state = State::Help,
-                Pick::Chosen(8) | Pick::Back => return Flow::Quit,
+                Pick::Chosen(1) => self.state = State::Tutorials,
+                Pick::Chosen(2) => self.start(Scenario::Action),
+                Pick::Chosen(3) => self.start(Scenario::FrigateDuel),
+                Pick::Chosen(4) => self.start(Scenario::Odds),
+                Pick::Chosen(5) => self.start(Scenario::Squadron),
+                Pick::Chosen(6) => self.start(Scenario::TheLine),
+                Pick::Chosen(7) => self.state = State::Ships,
+                Pick::Chosen(8) => self.state = State::Help,
+                Pick::Chosen(9) | Pick::Back => return Flow::Quit,
                 _ => {}
             },
             State::Demos => match self.demos.key(&k) {
                 Pick::Chosen(i) => self.start_demo(DEMOS[i.min(DEMOS.len() - 1)]),
+                Pick::Back => self.state = State::Menu,
+                _ => {}
+            },
+            State::Tutorials => match self.tutorials.key(&k) {
+                Pick::Chosen(i) => self.start_course(COURSES[i.min(COURSES.len() - 1)]),
                 Pick::Back => self.state = State::Menu,
                 _ => {}
             },
@@ -386,7 +440,11 @@ impl tachyon::app::Game for App {
                 _ => {}
             },
             State::Help => self.state = State::Menu,
-            State::Playing => return self.play_key(k),
+            State::Playing => {
+                let flow = self.play_key(k);
+                self.school();
+                return flow;
+            }
         }
         Flow::Continue
     }
@@ -404,7 +462,7 @@ impl tachyon::app::Game for App {
                     }
                 }
             }
-            State::Menu | State::Demos | State::Ships | State::Help => {
+            State::Menu | State::Demos | State::Tutorials | State::Ships | State::Help => {
                 f.clear(t.bg);
                 let w = f.width();
                 for (k, l) in TITLE.iter().enumerate() {
@@ -423,6 +481,10 @@ impl tachyon::app::Game for App {
                     State::Demos => {
                         let inner = panel(f, r, "Demos: choose one (Esc back; q in a demo returns here)", &t);
                         self.demos.draw(f, inner, &t);
+                    }
+                    State::Tutorials => {
+                        let inner = panel(f, r, "Tutorial: choose a course (Esc back; q in a course returns to the menu)", &t);
+                        self.tutorials.draw(f, inner, &t);
                     }
                     State::Ships => {
                         let inner = panel(f, r, "Free sailing: choose your ship (Esc back)", &t);
@@ -503,6 +565,31 @@ fn squall_to_windward(g: &mut World_) {
     g.lay_squall(you, 2700.0, 1800.0, 2000.0, 20.0);
 }
 
+/// A tutorial course played headless for so many ticks, by the same keys as a player's; with `student`, the
+/// scripted student does the lessons. Returns the seconds it took.
+fn course_headless(app: &mut App, c: Course, ticks: u32, student: bool) -> f64 {
+    app.start_course(c);
+    app.paused = false;
+    let mut s = Student::default();
+    let t = Instant::now();
+    for k in 0..ticks {
+        if student && k % 2 == 0 {
+            app.study(&mut s);
+        }
+        app.tick();
+    }
+    t.elapsed().as_secs_f64()
+}
+
+/// `--frame <w>x<h>`: the size of a snapshot.
+fn frame_size(arg: Option<String>) -> (u16, u16) {
+    arg.and_then(|s| {
+        let v: Vec<u16> = s.split('x').filter_map(|p| p.parse().ok()).collect();
+        (v.len() == 2).then(|| (v[0], v[1]))
+    })
+    .unwrap_or((180, 56))
+}
+
 fn main() -> io::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let arg = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
@@ -519,6 +606,54 @@ fn main() -> io::Result<()> {
         },
         None => None,
     };
+
+    let the_course = match arg("--tutorial") {
+        Some(k) => match Course::from_key(&k) {
+            Some(c) => Some(c),
+            None => {
+                eprintln!("No course called {k:?}. The courses: {}", COURSES.iter().map(|c| c.key()).collect::<Vec<_>>().join(", "));
+                std::process::exit(2);
+            }
+        },
+        None => None,
+    };
+    if let Some(c) = the_course {
+        let mut app = App::new(seed);
+        app.parallax = flag("--parallax");
+        if let Some(n) = arg("--bench").and_then(|s| s.parse::<u32>().ok()) {
+            let el = course_headless(&mut app, c, n, flag("--student"));
+            println!("Tutorial: {}; {n} ticks ({:.0} game s) in {el:.2} s: {:.2} ms a tick", c.title(), n as f64 * SECS, el * 1000.0 / n.max(1) as f64);
+            let (Some(g), Some(t)) = (&app.game, &app.tutor) else { return Ok(()) };
+            if flag("--log") {
+                for (l, _) in &g.log.lines {
+                    println!("  {l}");
+                }
+            }
+            for s in &g.ships {
+                let (fit, hurt, dead) = s.muster();
+                println!("  muster: the {} {fit} fit, {hurt} hurt, {dead} dead", s.name);
+            }
+            match t.lesson() {
+                Some(l) => println!("  tutorial: at lesson {} of {} ({}), {}", t.at + 1, c.lessons().len(), l.key, g.over.as_deref().unwrap_or("not yet done")),
+                None => println!("  tutorial: course complete, all {} lessons", c.lessons().len()),
+            }
+            return Ok(());
+        }
+        if let Some(path) = arg("--snapshot") {
+            course_headless(&mut app, c, arg("--ticks").and_then(|s| s.parse().ok()).unwrap_or(0), flag("--student"));
+            let (Some(g), Some(ui)) = (&app.game, app.ui.as_mut()) else { return Ok(()) };
+            let (fw, fh) = frame_size(arg("--frame"));
+            let mut f = Frame::new(fw, fh);
+            screen::draw(&mut f, g, ui);
+            tachyon::display::Display::from_env().apply(&mut f);
+            std::fs::write(&path, f.to_html())?;
+            std::fs::write(format!("{path}.txt"), f.to_text())?;
+            println!("Tutorial: {}; wrote {path}", c.title());
+            return Ok(());
+        }
+        app.start_course(c);
+        return tachyon::app::run(&mut app, 60);
+    }
 
     if let Some(n) = arg("--bench").and_then(|s| s.parse::<u32>().ok()) {
         let s = scenario_from(&arg("--scenario").unwrap_or_default(), arg("--class").as_deref());
@@ -719,12 +854,7 @@ fn main() -> io::Result<()> {
                 println!("  glass: {line}");
             }
         }
-        let (fw, fh) = arg("--frame")
-            .and_then(|s| {
-                let v: Vec<u16> = s.split('x').filter_map(|p| p.parse().ok()).collect();
-                (v.len() == 2).then(|| (v[0], v[1]))
-            })
-            .unwrap_or((180, 56));
+        let (fw, fh) = frame_size(arg("--frame"));
         let mut f = Frame::new(fw, fh);
         screen::draw(&mut f, &g, &mut ui);
         tachyon::display::Display::from_env().apply(&mut f);
@@ -796,5 +926,59 @@ mod tests {
             }
         }
         assert!(screen::KEYS.iter().any(|k| k.0 == "v V"));
+    }
+
+    /// The menu's "Tutorial" leads to the courses; one opens paused, with its lesson under the screen; what needs no
+    /// time passes while it is paused; `q` leaves it, and a demo afterwards has no tutor.
+    #[test]
+    fn a_course_from_the_menu_opens_paused_and_a_demo_after_it_has_no_tutor() {
+        let mut app = App::new(1805);
+        let press = |app: &mut App, k: Key| {
+            app.on_key(KeyEvent::plain(k));
+        };
+        press(&mut app, Key::Down);
+        press(&mut app, Key::Enter);
+        assert!(matches!(app.state, State::Tutorials));
+        press(&mut app, Key::Down);
+        press(&mut app, Key::Enter);
+        assert!(matches!(app.state, State::Playing) && app.paused);
+        assert_eq!(app.tutor.as_ref().map(|t| t.course), Some(Course::Duel));
+        let began = app.game.as_ref().unwrap().time;
+        app.tick();
+        assert_eq!(app.game.as_ref().unwrap().time, began, "it waits for you");
+        press(&mut app, Key::Char('t'));
+        press(&mut app, Key::Tab);
+        assert_eq!(app.tutor.as_ref().unwrap().at, 1);
+        assert!(app.ui.as_ref().unwrap().lesson.as_ref().unwrap().starts_with("Lesson 2/7"));
+        press(&mut app, Key::Esc);
+        press(&mut app, Key::Char('q'));
+        assert!(matches!(app.state, State::Menu));
+        app.start_demo(Demo::Dinner);
+        assert!(app.tutor.is_none() && app.ui.as_ref().unwrap().lesson.is_none());
+    }
+
+    /// TUT-07: a student who presses nothing but the keys a player has finishes every course.
+    #[test]
+    fn a_student_with_only_the_keys_finishes_every_course() {
+        for (course, minutes) in [(Course::Squadron, 20.0), (Course::Duel, 20.0), (Course::Supplies, 30.0)] {
+            for seed in [1805, 1806] {
+                let mut app = App::new(seed);
+                app.start_course(course);
+                app.paused = false;
+                let mut student = Student::default();
+                for k in 0..(minutes * 60.0 / SECS) as u32 {
+                    if app.tutor.as_ref().is_some_and(|t| t.finished()) {
+                        break;
+                    }
+                    if k % 2 == 0 {
+                        app.study(&mut student);
+                    }
+                    app.tick();
+                }
+                let (t, g) = (app.tutor.as_ref().unwrap(), app.game.as_ref().unwrap());
+                let last: Vec<&str> = g.log.lines.iter().rev().take(12).map(|(l, _)| l.as_str()).collect();
+                assert!(t.finished(), "{course:?}, seed {seed}: stuck at lesson {} ({:?}), game over: {:?}\n{}", t.at + 1, t.lesson().map(|l| l.key), g.over, last.join("\n"));
+            }
+        }
     }
 }

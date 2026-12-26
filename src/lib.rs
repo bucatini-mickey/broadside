@@ -29,6 +29,7 @@
 //! - `screen`: the command screen
 //! - `rig`: her masts, yards and sails, painted over the deck in the ship pane's parallax view (`P`)
 //! - `demo`: the demos, scenarios set up so something worth seeing happens at once
+//! - `tutor`: the tutorial courses, each lesson passed on the ship's own state, and a student who works them
 
 pub mod about;
 pub mod ai;
@@ -57,4 +58,5 @@ pub mod ship;
 pub mod squall;
 pub mod stores;
 pub mod tidings;
+pub mod tutor;
 pub mod weather;

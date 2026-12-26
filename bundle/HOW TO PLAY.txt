@@ -5,10 +5,18 @@ Napoleonic naval command, Dwarf Fortress style. It runs in a terminal window:
 no install, no GPU needed, nothing else to download.
 
 STARTING
-  Double-click a "Demo ..." file, or "Broadside.bat" for the menu.
+  Double-click a "Tutorial ..." or "Demo ..." file, or "Broadside.bat" for the menu.
   The window opens maximised in Windows Terminal. If the screen looks cramped,
   make the text smaller with Ctrl and minus (Ctrl+0 resets), or press F11 for full screen.
   q goes back to the menu; from the menu, "Demos: start here" lists every demo.
+
+THE TUTORIAL (new)
+  "Tutorial 1", "2" and "3" (or "Tutorial: learn to command" in the menu) teach three
+  things, one lesson at a time: commanding a squadron by signal, fighting a single
+  ship, and looking after your stores and your people. Each opens paused: read, then
+  press space. The log (panel 1) says what to do and why, the line under the screen
+  keeps the task in front of you, and a hint comes if you are long about it. A lesson
+  passes when you have done it. q leaves. Press . if you are waiting on the clock.
 
 THE SCREEN
   Left:   the ship pane. Your ship from above, bow up; men, guns, hatches, sea.
@@ -229,6 +237,6 @@ THE DEMOS: what to look at
 
 NOT IN THIS BUILD
   Reefing, a jury rig for a lost topmast, shot in the rigging, what drink does to
-  a man at his work, mutiny, the surgeon, tacking as an evolution, a campaign. And
+  a man at his work, mutiny, the surgeon, the anchor and ports, a campaign. And
   the pumps: on a long sail (over 20 minutes on the ship's clock) a cutter, a sloop
   or a frigate slowly fills with water and goes down. See STATUS.md.

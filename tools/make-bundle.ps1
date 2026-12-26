@@ -1,6 +1,6 @@
 # Build a portable copy of Broadside: broadside.exe (C runtime linked in, so a
 # fresh Windows needs nothing installed), data\ships, a launcher .bat for the menu
-# and one per demo, HOW TO PLAY.txt and STATUS.md; then zip it.
+# and one per demo and tutorial course, HOW TO PLAY.txt and STATUS.md; then zip it.
 #
 #   powershell -ExecutionPolicy Bypass -File tools\make-bundle.ps1 [-Out <folder>]
 #
@@ -59,6 +59,9 @@ Write-Launcher "Demo 8 - A squall.bat" "squall demo" "--demo squall"
 Write-Launcher "Demo 9 - Dinner at noon.bat" "dinner demo" "--demo dinner"
 Write-Launcher "Demo 10 - Masts and sails (parallax).bat" "parallax demo" "--demo parallax"
 Write-Launcher "Demo 11 - Going about (tack and wear).bat" "going-about demo" "--demo tack"
+Write-Launcher "Tutorial 1 - Commanding a squadron.bat" "squadron tutorial" "--tutorial squadron"
+Write-Launcher "Tutorial 2 - Ship against ship.bat" "duel tutorial" "--tutorial duel"
+Write-Launcher "Tutorial 3 - Stores and your people.bat" "supplies tutorial" "--tutorial supplies"
 
 Set-Content -Encoding ascii -Path (Join-Path $dir "VERSION.txt") -Value "Broadside $branch $commit, built $(Get-Date -Format 'yyyy-MM-dd HH:mm') on $env:COMPUTERNAME"
 

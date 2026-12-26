@@ -118,6 +118,8 @@ pub struct Ui {
     pub aloft: rig::Aloft,
     /// The inside of the ship pane at the last draw: where a click looks.
     pub pane: Rect,
+    /// The lesson a tutorial has open, said under the screen (`tutor`); none outside one.
+    pub lesson: Option<String>,
 }
 
 /// The ships of your own side in company with you, by number (not your own).
@@ -212,6 +214,7 @@ impl Ui {
             preview: None,
             aloft: rig::Aloft::default(),
             pane: Rect::default(),
+            lesson: None,
         }
     }
 
@@ -1662,9 +1665,14 @@ fn draw_keys(f: &mut Frame, r: Rect, t: &Theme) {
     }
 }
 
-fn draw_footer(f: &mut Frame, g: &Game, ui: &Ui, r: Rect) {
+fn draw_footer(f: &mut Frame, g: &Game, ui: &Ui, mut r: Rect) {
     let t = ui.theme;
     f.fill(r, Cell::new(' ', t.text, t.bg));
+    // A tutorial's lesson has the first row, and everything else the second.
+    if let Some(lesson) = &ui.lesson {
+        f.text_clip(r.x + 1, r.y, r.w - 2, lesson, t.title, t.bg);
+        r = Rect::new(r.x, r.y + 1, r.w, r.h - 1);
+    }
     let msg = if let Some(o) = &g.over {
         format!("{o}  (q for the menu)")
     } else if ui.confirm_strike {
@@ -1681,9 +1689,11 @@ fn draw_footer(f: &mut Frame, g: &Game, ui: &Ui, r: Rect) {
     };
     if !msg.is_empty() {
         f.text_clip(r.x + 1, r.y, r.w - 2, &msg, t.warn, t.bg);
-        keybar(f, Rect::new(r.x + 1, r.y + 1, r.w - 2, 1), &[("1-6", "panels"), ("b", "quarters"), ("n", "mark"), ("f", "at will"), ("[ ]", "broadside"), ("m", "walk"), ("l", "look"), ("P", "parallax"), ("q", "menu")], &t);
+        if r.h > 1 {
+            keybar(f, Rect::new(r.x + 1, r.y + 1, r.w - 2, 1), &[("1-6", "panels"), ("b", "quarters"), ("n", "mark"), ("f", "at will"), ("[ ]", "broadside"), ("m", "walk"), ("l", "look"), ("P", "parallax"), ("q", "menu")], &t);
+        }
     } else {
-        keybar(f, Rect::new(r.x + 1, r.y, r.w - 2, 2), &[("a/d", "course"), ("w/s", "sail"), ("b", "quarters"), ("n", "mark"), ("f", "fire at will"), ("[ ]", "broadside"), ("1-6", "panels"), ("m", "walk"), ("l", "look"), ("P", "parallax"), ("PgUp/Dn", "level"), ("space", "pause"), ("q", "menu")], &t);
+        keybar(f, Rect::new(r.x + 1, r.y, r.w - 2, r.h), &[("a/d", "course"), ("w/s", "sail"), ("b", "quarters"), ("n", "mark"), ("f", "fire at will"), ("[ ]", "broadside"), ("1-6", "panels"), ("m", "walk"), ("l", "look"), ("P", "parallax"), ("PgUp/Dn", "level"), ("space", "pause"), ("q", "menu")], &t);
     }
 }
 

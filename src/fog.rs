@@ -285,6 +285,8 @@ pub struct Fog {
     pub mist: f32,
     /// Until this time (game seconds) the quarter is damp whatever the seed says: a foggy forenoon.
     pub damp_until: f64,
+    /// The quarter stays dry whatever the seed says: no mist gathers and no bank forms.
+    dry: bool,
     /// The next bank forms no sooner than this.
     next: f64,
     /// Every bank as the sight model takes it.
@@ -307,6 +309,7 @@ impl Fog {
             banks: Vec::new(),
             mist: 0.0,
             damp_until: f64::MIN,
+            dry: false,
             next: t0,
             murks: Vec::new(),
             sees: CLEAR,
@@ -316,10 +319,21 @@ impl Fog {
         }
     }
 
+    /// The fog of a day that stays clear (the tutorial).
+    pub fn dry(seed: u64, t0: f64) -> Fog {
+        Fog { dry: true, ..Fog::new(seed, t0) }
+    }
+
     /// How damp the quarter is at `t` (0..1): over [`DAMP`] it holds fog.
     pub fn damp(&self, t: f64) -> f32 {
         let d = value2(self.seed, ((t - self.t0) / DAMP_SECS) as f32, 5.0);
-        if t < self.damp_until { 1.0 } else { d }
+        if self.dry {
+            0.0
+        } else if t < self.damp_until {
+            1.0
+        } else {
+            d
+        }
     }
 
     /// How thick mist would gather in air so `damp` with a wind of `speed` m/s (the legacy
