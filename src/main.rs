@@ -15,8 +15,9 @@
 //! squall that blows a gale a mile and a half to windward, and `--sail <0..1>` orders your sail.
 //! `--hour <0..24>` begins a scenario at that hour instead of ten in the forenoon (`--hour 11.95`: just
 //! before the people's dinner); a bench in which a meal was served ends with what is left in the holds.
-//! `--panel crew --man <n>` snapshots the sheet of the `n`th man of the roll. `--parallax` turns on
-//! the ship pane's parallax view (`P` in the game), headless or not. `--short` puts your people on
+//! `--panel crew --man <n>` snapshots the sheet of the `n`th man of the roll. The ship pane is
+//! shown in depth when you play (`P` turns the parallax view off and on; `--flat` begins without it), and flat in a
+//! bench or a snapshot unless `--parallax` asks for it. `--short` puts your people on
 //! two-thirds allowance and `--splice` splices the mainbrace as a bench or a snapshot begins (`r`, `G`).
 //! `--tack` and `--wear` put her about a minute after it begins, when she has gathered way (`v`, `V`).
 //!
@@ -71,7 +72,7 @@ struct App {
     speed: f64,
     theme: Theme,
     seed: u64,
-    /// `--parallax`: every game begins with the parallax view on.
+    /// Every game begins with the parallax view on: so to start with, and then as you last left it (`P`).
     parallax: bool,
 }
 
@@ -96,7 +97,7 @@ impl App {
         let ships = Menu::new(classes.iter().map(|c| (format!("{} ({})", c.name, c.rate), format!("{:.1} m, {} guns, {} men. {}", c.length_m, c.total_guns(), c.max_crew, c.notes))).collect());
         let demos = Menu::new(DEMOS.iter().map(|d| (d.title().to_string(), d.blurb().to_string())).collect());
         let tutorials = Menu::new(COURSES.iter().map(|c| (c.title().to_string(), c.blurb().to_string())).collect());
-        App { state: State::Menu, menu: main_menu(), demos, tutorials, tutor: None, ships, game: None, ui: None, paused: false, speed: 2.0, theme: Theme::default(), seed, parallax: false }
+        App { state: State::Menu, menu: main_menu(), demos, tutorials, tutor: None, ships, game: None, ui: None, paused: false, speed: 2.0, theme: Theme::default(), seed, parallax: true }
     }
 
     fn start(&mut self, s: Scenario) {
@@ -352,7 +353,10 @@ impl App {
             Key::Char('m') => {
                 ui.mode = Mode::Walk;
             }
-            Key::Char('P') => ui.message = ui.toggle_parallax().into(),
+            Key::Char('P') => {
+                ui.message = ui.toggle_parallax().into();
+                self.parallax = ui.view.parallax > 0.0;
+            }
             Key::Char('t') | Key::Char('T') | Key::Char('W') => {
                 // Taking up the glass puts you down out of walk mode: the arrows are the glass's.
                 ui.mode = Mode::Glass;
@@ -621,7 +625,8 @@ fn main() -> io::Result<()> {
     };
     if let Some(c) = the_course {
         let mut app = App::new(seed);
-        app.parallax = flag("--parallax");
+        let headless = arg("--bench").is_some() || arg("--snapshot").is_some();
+        app.parallax = if headless { flag("--parallax") } else { !flag("--flat") };
         if let Some(n) = arg("--bench").and_then(|s| s.parse::<u32>().ok()) {
             let el = course_headless(&mut app, c, n, flag("--student"));
             println!("Tutorial: {}; {n} ticks ({:.0} game s) in {el:.2} s: {:.2} ms a tick", c.title(), n as f64 * SECS, el * 1000.0 / n.max(1) as f64);
@@ -870,7 +875,7 @@ fn main() -> io::Result<()> {
     }
 
     let mut app = App::new(seed);
-    app.parallax = flag("--parallax");
+    app.parallax = !flag("--flat");
     if let Some(d) = the_demo {
         app.start_demo(d);
     }
@@ -881,6 +886,26 @@ fn main() -> io::Result<()> {
 mod tests {
     use super::*;
     use tachyon::app::Game;
+
+    /// The ship is shown in depth from the first, in a game, a demo and a course; and `P` is remembered in the next.
+    #[test]
+    fn games_begin_in_depth_and_then_as_you_last_left_it() {
+        let depth = |app: &App| app.ui.as_ref().unwrap().view.parallax > 0.0;
+        let mut app = App::new(1805);
+        app.start(Scenario::Action);
+        assert!(depth(&app));
+        app.start_demo(Demo::Tack);
+        assert!(depth(&app));
+        app.start_course(COURSES[0]);
+        assert!(depth(&app));
+        app.on_key(KeyEvent::plain(Key::Char('P')));
+        assert!(!depth(&app));
+        app.start(Scenario::Action);
+        assert!(!depth(&app), "off stays off");
+        app.on_key(KeyEvent::plain(Key::Char('P')));
+        app.start_demo(Demo::Tack);
+        assert!(depth(&app));
+    }
 
     /// `r` and `G` (LIF-08) give their orders whatever you are about, and are taken by nothing else.
     #[test]

@@ -80,8 +80,9 @@ LOOKING
   W           take the glass to windward: is there weather coming?
   l           look at anything aboard (a cursor; PgUp/PgDn change level)
   click       look at what you click on the ship pane (walking, it just says what)
-  P           depth (parallax): her masts and sails stand over the deck, and what is
-              higher is drawn further from the middle. P again for the flat plan.
+  P           (shift and p) the flat plan, or depth again. She is shown in depth
+              (parallax) to begin with: her masts and sails stand over the deck, and
+              what is higher is drawn further from the middle.
   m           walk mode: be the captain on deck; < > climb ladders
   + -         zoom the chart
 
