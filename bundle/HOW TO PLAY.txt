@@ -226,9 +226,19 @@ THE DEMOS: what to look at
       be told what it is. Press s once: the courses are furled on their yards (w
       sets them again). m walks her decks, and the masts slide past you; PgDn goes
       below, where the deck overhead cuts them away. P puts the flat plan back.
+  11 Going about
+      Your sloop by the wind. v tacks her, V wears her: see GOING ABOUT, above.
+  12 A line goes about by signal
+      Your sloop leads two brigs in line, by the wind. SIGNALS (4) is open at No. 5,
+      tack in succession: Enter makes it. When the log says both have answered press
+      v. You go about, and each brig tacks in turn about where you did (. for faster
+      time; watch the chart). Then try No. 6, wear together (down, Enter): they all
+      bear up when the flags come down, and the log says when, so press V then.
+      The brigs are now ahead of you; No. 2 forms the line on you again. Or press H
+      to heave to, and see them come up to their places and lie to.
 
 NOT IN THIS BUILD
   Reefing, a jury rig for a lost topmast, shot in the rigging, what drink does to
-  a man at his work, mutiny, the surgeon, tacking as an evolution, a campaign. And
+  a man at his work, mutiny, the surgeon, a campaign. And
   the pumps: on a long sail (over 20 minutes on the ship's clock) a cutter, a sloop
   or a frigate slowly fills with water and goes down. See STATUS.md.

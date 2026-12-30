@@ -19,6 +19,7 @@
 //! - `about`: tacking and wearing: evolutions the hands carry out step by step, and that can fail
 //! - `rigging`: how much canvas she can carry in how much wind, and what gives when she has more set
 //! - `ai`: captains for the ships you don't command
+//! - `company`: ships in company: station, beating up to it, keeping clear, going about in succession or together
 //! - `game`: the world at sea, shot and its consequences, scenarios
 //! - `weather`: the wind that drifts, gusts and comes round as weather passes (deterministic from the seed)
 //! - `squall`: squalls that come down on the wind: a wall of wind with rain behind it, seen coming
@@ -34,6 +35,7 @@ pub mod about;
 pub mod ai;
 pub mod bells;
 pub mod board;
+pub mod company;
 pub mod contacts;
 pub mod crew;
 pub mod data;

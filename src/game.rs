@@ -3,6 +3,7 @@
 
 use crate::about::Seen;
 use crate::ai::{self, Captain, Contact, Enough, Mission};
+use crate::company::{Line, Place};
 use crate::contacts::{Book, Fix, Kind};
 use crate::crew::Role;
 use crate::data::{self, ShipClass};
@@ -17,7 +18,7 @@ use crate::mood::{Event, LIFTED};
 use crate::rigging::{self, Gave};
 use crate::screen::points;
 use crate::ship::{wrap, Fire, Mark, Ship};
-use crate::signals::{self, Reading};
+use crate::signals::{self, Addressee, Reading};
 use crate::squall::Squall;
 use crate::tidings;
 use crate::weather::{self, Weather};
@@ -97,6 +98,9 @@ pub enum Scenario {
     /// Your sloop in chase of a brig, both under all plain sail, and a squall coming down on the two
     /// of them (after the legacy note, "a squall line comes down on an over-canvassed frigate").
     Squall,
+    /// Your sloop with two brigs in line ahead by the wind, and nobody else: a squadron to go about by signal. Or
+    /// three ships of a class.
+    Company(Option<usize>),
     /// A ship of your choice, the sea, nobody else.
     FreeSailing(usize),
 }
@@ -111,6 +115,8 @@ impl Scenario {
             Scenario::TheLine => "Ship of the line: 74 against 74".into(),
             Scenario::Fog => "Fog on the wind: your sloop and a brig, a frigate, and a bank coming down".into(),
             Scenario::Squall => "A press of sail: your sloop in chase of a brig, and a squall coming down".into(),
+            Scenario::Company(None) => "In company: your sloop and two brigs in line, and nobody else".into(),
+            Scenario::Company(Some(_)) => "In company: three ships in line, and nobody else".into(),
             Scenario::FreeSailing(_) => "Free sailing".into(),
         }
     }
@@ -234,6 +240,11 @@ impl Game {
             Scenario::Fog => (vec![("sloop_18", 2600.0, 6300.0, 1.57), ("brig_14", 2560.0, 5900.0, 1.57)], vec![("frigate_38", 3900.0, 6420.0, 4.75)]),
             // You and she standing to the south-eastward with the wind on the beam, she three cables ahead of you.
             Scenario::Squall => (vec![("sloop_18", 1400.0, 5600.0, SQUALL_COURSE)], vec![("brig_14", 1965.0, 5805.0, SQUALL_COURSE)]),
+            // (Where they lie and how they head goes by the wind: `form_line`.)
+            Scenario::Company(i) => {
+                let of = |k| i.and_then(|i| classes.get(i)).map_or(k, |c| c.key.as_str());
+                (vec![(of("sloop_18"), 2600.0, 5600.0, 0.0), (of("brig_14"), 2600.0, 5600.0, 0.0), (of("brig_14"), 2600.0, 5600.0, 0.0)], vec![])
+            }
             Scenario::FreeSailing(i) => (vec![(classes.get(i).map(|c| c.key.as_str()).unwrap_or("brig_14"), 3000.0, 5000.0, 0.4)], vec![]),
         };
         // The first of yours is the flagship, which you command; the rest sail under captains of their own.
@@ -265,6 +276,9 @@ impl Game {
         }
         if scenario == Scenario::Squall {
             g.chase_into_a_squall();
+        }
+        if matches!(scenario, Scenario::Company(_)) {
+            g.form_line();
         }
         // Everyone in sight of each other knows it from the first.
         g.look_out();
@@ -305,6 +319,22 @@ impl Game {
         let (you, fwd) = (&self.ships[0].craft, self.ships[0].craft.axes().0);
         let there = (you.x + 1500.0 * fwd.0, you.y + 1500.0 * fwd.1);
         self.lay_squall(there, 2700.0, 1800.0, 1800.0, 21.0);
+    }
+
+    /// The ships of your side in line ahead astern of you, by the wind on the starboard tack with way on them, and
+    /// their captains keeping it, as if No. 2 had been made and obeyed a while ago.
+    fn form_line(&mut self) {
+        let course = (weather::from_of(self.wind) - ai::pointing(&self.ships[0])).rem_euclid(std::f32::consts::TAU);
+        for (i, s) in self.ships.iter_mut().enumerate() {
+            let astern = ai::LINE_GAP * i as f32;
+            s.craft.x -= astern * course.sin();
+            s.craft.y += astern * course.cos();
+            (s.craft.heading, s.orders.course) = (course, Some(course));
+            (s.craft.vx, s.craft.vy) = (2.2 * course.sin(), -2.2 * course.cos());
+            if let Some(c) = self.captains[i].as_mut() {
+                (c.line, c.mission) = (Some(Line { on: 0, place: Place::InLine }), Mission::Station(0, astern));
+            }
+        }
     }
 
     /// Lay a squall down to windward of a place: its front `off` metres up the wind from there, `half`
@@ -403,7 +433,29 @@ impl Game {
             self.ships[i].fouled = self.fouled(i).is_some();
         }
         // Captains decide (by the general wind: they do not plan by the puffs, but in a squall they have its wind to steer by), each on what his own lookouts have seen (CAP-07).
-        let truth: Vec<Contact> = self.ships.iter().map(|s| Contact { id: s.id, x: s.craft.x, y: s.craft.y, heading: s.craft.heading, vx: s.craft.vx, vy: s.craft.vy, faction: s.faction, struck: s.struck, hurt: ai::hurt(s), fighters: crate::crew::boarding_party(&s.people, &|i| s.able(&s.people[i]), 999).len(), seen: true }).collect();
+        let truth: Vec<Contact> = self
+            .ships
+            .iter()
+            .map(|s| Contact {
+                id: s.id,
+                x: s.craft.x,
+                y: s.craft.y,
+                heading: s.craft.heading,
+                vx: s.craft.vx,
+                vy: s.craft.vy,
+                faction: s.faction,
+                struck: s.struck,
+                hurt: ai::hurt(s),
+                fighters: crate::crew::boarding_party(&s.people, &|i| s.able(&s.people[i]), 999).len(),
+                seen: true,
+                length: s.craft.length,
+                close: ai::pointing(s),
+                helpless: s.craft.state != craft::Floating::Afloat,
+                leads: s.player,
+                flies: s.flying.as_ref().map(|f| f.id),
+                turn: s.turn,
+            })
+            .collect();
         for i in 0..self.ships.len() {
             if self.captains[i].is_none() {
                 continue;
@@ -909,7 +961,7 @@ impl Game {
             for j in (0..n).filter(|&j| j != i) {
                 let seen = glass::lookout(self, i, j);
                 let c = &self.ships[j].craft;
-                let at = Fix { x: c.x, y: c.y, heading: c.heading, vx: c.vx, vy: c.vy };
+                let at = Fix { x: c.x, y: c.y, heading: c.heading, vx: c.vx, vy: c.vy, turn: self.ships[j].turn };
                 self.books[i].observe(j, seen, at, self.time);
             }
             self.books[i].age(self.time);
@@ -928,10 +980,10 @@ impl Game {
                 }
                 let r = self.books[i].get(c.id)?;
                 if r.kind != Kind::Lost {
-                    return Some(*c);
+                    return Some(Contact { turn: r.turn, ..*c });
                 }
                 let (x, y) = r.reckoned(self.time);
-                (self.time - r.seen_at < ai::RECKON).then_some(Contact { x, y, heading: r.heading, vx: r.vx, vy: r.vy, seen: false, ..*c })
+                (self.time - r.seen_at < ai::RECKON).then_some(Contact { x, y, heading: r.heading, vx: r.vx, vy: r.vy, seen: false, flies: None, turn: r.turn, ..*c })
             })
             .collect()
     }
@@ -1113,8 +1165,12 @@ impl Game {
     /// answered it.
     fn signal_step(&mut self, dt: f32) {
         let n = self.ships.len();
-        // A signal of yours that came down with some ship it was made to not having made it out.
+        // A signal of yours that has come down: with some ship it was made to not having made it out; or the word for
+        // those who have, to wear all together.
         if let Some(fly) = self.ships[0].lowered.take() {
+            if fly.request.number == 6 && fly.request.to == Addressee::Squadron && !fly.answered.is_empty() {
+                self.say("No. 6 comes down: they are to wear together, now.", Rgb(180, 210, 170));
+            }
             let unread: Vec<usize> = (1..n)
                 .filter(|&k| self.ships[k].faction == self.ships[0].faction && fly.request.to.includes(k) && !fly.answered.contains(&k) && !self.ships[k].struck && self.ships[k].craft.state != tachyon::craft::Floating::Foundered)
                 .collect();
@@ -1189,7 +1245,7 @@ impl Game {
             return;
         }
         fly.read_by.push(j);
-        let request = fly.request;
+        let (request, hoist) = (fly.request, fly.id);
         let addressed = own && request.to.includes(j);
         if addressed {
             fly.answered.push(j);
@@ -1216,6 +1272,9 @@ impl Game {
         if addressed && !request.reply && !self.ships[j].player && !self.ships[j].struck {
             if let Some(cap) = self.captains[j].as_mut() {
                 cap.hear(sig, i);
+                if let Some(h) = cap.held.as_mut() {
+                    (h.alone, h.hoist) = (request.to != Addressee::Squadron, Some(hoist));
+                }
             }
         }
     }

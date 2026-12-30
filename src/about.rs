@@ -182,6 +182,21 @@ impl Seen {
     }
 }
 
+/// Where a ship's helm was put over to go about, how she lay then, and when: what the ships in company with her go by
+/// (`company`), who see it, or see it by her wake for a while after.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Turn {
+    pub way: Way,
+    /// The tack she left: +1 the larboard, -1 the starboard.
+    pub from: f32,
+    pub at: (f32, f32),
+    /// Her head (compass radians), her speed (m/s) and her canvas (0..1) then, and the second of the clock.
+    pub heading: f32,
+    pub speed: f32,
+    pub sail: f32,
+    pub when: f64,
+}
+
 /// A ship going about.
 #[derive(Clone, Debug)]
 pub struct About {
@@ -261,9 +276,14 @@ pub fn crosses(rel: f32, want: f32) -> Option<Way> {
     (swings(rel) + swings(want) > SWING).then_some(Way::Wear)
 }
 
-/// The way she can be expected to make by the wind under the canvas she has set (m/s), less what the wind has
-/// taken of it (`rigging`); never more than so long a hull goes through the water.
+/// The way she can be expected to make by the wind under the canvas she has set (m/s).
 fn expects(ship: &Ship, wind: f32) -> f32 {
+    makes(ship, ship.set, wind)
+}
+
+/// The way she makes by the wind with so much of her canvas set (0..1; m/s), less what the wind has taken of it
+/// (`rigging`); never more than so long a hull goes through the water.
+pub fn makes(ship: &Ship, set: f32, wind: f32) -> f32 {
     let k = if ship.class.rig() == Rig::Cutter { 1.06 - 0.03 * ship.class.length_m } else { 0.35 };
     let (mut all, mut draws) = (0.0, 0.0);
     for f in ship.craft.foils.iter().filter(|f| f.medium == Medium::Air) {
@@ -271,14 +291,19 @@ fn expects(ship: &Ship, wind: f32) -> f32 {
         draws += f.area * ship.rigging.share(&f.name);
     }
     let hull = 0.42 * (9.81 * ship.class.length_m).sqrt();
-    (k * wind * (ship.set.max(0.0) * draws / f32::max(all, 1.0)).sqrt()).min(hull)
+    (k * wind * (set.max(0.0) * draws / f32::max(all, 1.0)).sqrt()).min(hull)
 }
 
 /// How likely she is to stay: what her helm can do for her with the way she has, or can work up while the hands
 /// run to the braces, against what the seas do to her head. Of 504 trials one in a hundred stayed under 0.8, three
 /// in ten from there to 0.95, three in four about 1, and all over 1.15 (`docs/MECHANICS.md`, SAIL-08).
 pub fn chances(ship: &Ship, sea: &Sea, wind: (f32, f32)) -> f32 {
-    let (now, keeps) = (headway(ship, sea), expects(ship, wind.0.hypot(wind.1)));
+    chances_under(ship, sea, wind, ship.set)
+}
+
+/// The same once she has so much sail on her (0..1).
+pub fn chances_under(ship: &Ship, sea: &Sea, wind: (f32, f32), set: f32) -> f32 {
+    let (now, keeps) = (headway(ship, sea), makes(ship, set, wind.0.hypot(wind.1)));
     // (More way than her canvas will keep on her is half gone before she is up to the wind.)
     let way = if now > keeps { 0.5 * (now + keeps) } else { now.max(0.85 * keeps) };
     let turns = 0.015 * way * way * ship.craft.draft();
@@ -314,31 +339,37 @@ pub fn opinion(ship: &Ship, sea: &Sea, wind: (f32, f32)) -> &'static str {
     }
 }
 
-/// Why she cannot be put about at all now, if she cannot.
-fn hindered(ship: &Ship) -> Option<&'static str> {
+/// Why she cannot be put about at all now, if she cannot; and what would mend it, for you who can give the order.
+pub fn hindered(ship: &Ship) -> Option<(&'static str, &'static str)> {
     let now = ship.craft.scene.clock.seconds();
     if ship.struck {
-        Some("Her colours are struck.")
+        Some(("Her colours are struck", ""))
     } else if ship.craft.state != Floating::Afloat || ship.touched.is_some_and(|t| now - t < OFF_THE_GROUND) {
-        Some("She is on the ground, or hardly off it.")
+        Some(("She is on the ground, or hardly off it", ""))
     } else if ship.fouled {
-        Some("She is fast to another ship: cut her free first (c).")
+        Some(("She is fast to another ship", ": cut her free first (c)"))
     } else if ship.orders.heave_to {
-        Some("She lies hove to: get her under way first (H).")
+        Some(("She lies hove to", ": get her under way first (H)"))
     } else if ship.set <= NO_SAIL {
-        Some("There is no sail on her to go about with (w).")
+        Some(("There is no sail on her to go about with", " (w)"))
     } else if !ship.people.iter().any(|p| p.role == Role::Helmsman && ship.able(p)) {
-        Some("There is nobody left to take the wheel.")
+        Some(("There is nobody left to take the wheel", ""))
     } else {
         None
     }
 }
 
+/// Her helm is put over, for all to see: the tack she leaves, and where.
+fn helm_over(ship: &mut Ship, way: Way, from: f32) {
+    let c = &ship.craft;
+    ship.turn = Some(Turn { way, from, at: (c.x, c.y), heading: c.heading, speed: c.speed(), sail: ship.set, when: c.scene.clock.seconds() });
+}
+
 /// The captain's own order to put her about (`v`, `V`), and what is answered. Given again before the helm goes
 /// down it is belayed; and the other way may be ordered instead until then.
 pub fn order(ship: &mut Ship, sea: &Sea, wind: (f32, f32), way: Way) -> String {
-    if let Some(why) = hindered(ship) {
-        return why.into();
+    if let Some((why, mend)) = hindered(ship) {
+        return format!("{why}{mend}.");
     }
     if let Some((was, step)) = ship.about.as_ref().map(|a| (a.way, a.step)) {
         match step {
@@ -352,6 +383,7 @@ pub fn order(ship: &mut Ship, sea: &Sea, wind: (f32, f32), way: Way) -> String {
                 }
                 if step == Step::Ready {
                     ship.orders.course = Some(ship.craft.heading);
+                    ship.turn = None;
                 }
             }
             Step::Irons => return "She is in irons: the hands are boxing her off already.".into(),
@@ -552,6 +584,7 @@ pub fn step(ship: &mut Ship, dt: f32, sea: &Sea, wind: (f32, f32)) {
     if hindered(ship).is_some() {
         ship.orders.about = None;
         if let Some(a) = ship.about.take() {
+            ship.turn = None;
             stand_down(ship, &a);
         }
         return;
@@ -579,6 +612,7 @@ pub fn step(ship: &mut Ship, dt: f32, sea: &Sea, wind: (f32, f32)) {
             Step::Irons => a.back = true,
             _ if a.way == Way::Wear || a.step == Step::Ready => {
                 stand_down(ship, &a);
+                ship.turn = None;
                 ship.tell("Belay that: she stands on.", false);
                 return;
             }
@@ -606,6 +640,9 @@ pub fn step(ship: &mut Ship, dt: f32, sea: &Sea, wind: (f32, f32)) {
         Way::Tack => tack(ship, &mut a, dt, old, falling, u, wind),
         Way::Wear => wear(ship, &mut a, old, falling),
     };
+    if a.step == Step::Missed {
+        ship.turn = None;
+    }
     // (In a flat calm, or with nobody at the wheel, none of it may ever come to an end: then she is left as she lies.)
     if let Some(about) = over.or((a.secs > GIVEN_UP).then_some(a.step == Step::Fills)) {
         end(ship, a, about, eye);
@@ -675,6 +712,9 @@ fn begin(ship: &mut Ship, sea: &Sea, wind: (f32, f32), eye: f32, rel: f32, u: f3
         },
         false,
     );
+    if way == Way::Wear {
+        helm_over(ship, way, from);
+    }
     set_on(ship, a);
     true
 }
@@ -720,6 +760,7 @@ fn tack(ship: &mut Ship, a: &mut About, dt: f32, old: f32, falling: f32, u: f32,
             if (ready && a.since >= PIPED) || a.since >= WAITS {
                 a.put = old;
                 a.go(Step::Helm);
+                helm_over(ship, Way::Tack, a.from);
                 ship.tell("\"Helm's a-lee!\" The head sheets fly, and she comes up into the wind.", false);
             }
         }
@@ -841,6 +882,7 @@ fn end(ship: &mut Ship, a: About, about: bool, eye: f32) {
     if about {
         return;
     }
+    ship.turn = None;
     ship.orders.course = Some((eye + a.from * crate::ai::pointing(ship)).rem_euclid(TAU));
     if a.belayed {
         return;

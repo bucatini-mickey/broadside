@@ -16,13 +16,17 @@
 //! he thinks she will stay, by his caution, and wears her if not. When she has missed stays all the same he wears,
 //! unless the chances are far better than he would ask; and her people box her off if she is left in irons (`about`).
 //!
+//! How he keeps his station in a squadron, beats up to it, keeps clear of the ships about him, and goes about with
+//! them by signal is in `company`.
+//!
 //! He breaks off when he has had enough (CAP-09, [`Captain::stands`]): when she is
 //! as badly hurt as he will let her be, which is the less the more careful he is,
 //! and the less the lower her people's spirits are (`morale`, PSY-06). He goes by
 //! how they have been for the last minute, not by how they look as a broadside
 //! strikes. He comes back when they have taken heart, if she is not too badly hurt.
 
-use crate::about::{self, Step, Way};
+use crate::about::{self, Step, Turn, Way};
+use crate::company::{self, Line, View};
 use crate::crew::Person;
 use crate::mood::{Event, LIFTED};
 use crate::rigging;
@@ -47,6 +51,12 @@ pub enum Mission {
     Repel,
     /// Keep station this many metres astern of a ship, on a signal (SIG-03).
     Station(usize, f32),
+    /// Keep the place he had from a ship when they wore together: so many metres east and south of her (`company`).
+    Company(usize, (f32, f32)),
+    /// Tack in succession after a ship, on a signal: stand on to where she went about, and go about there.
+    Succession(usize),
+    /// Put her about where she is, on a signal.
+    GoAbout(Way),
     /// Colours struck.
     Struck,
 }
@@ -63,8 +73,24 @@ pub struct Held {
     pub left: f32,
     /// He has thought about it (a dull captain takes longer to).
     pub understood: bool,
-    /// What it asks once, and not again (an answer, a cheer), is done.
+    /// What it asks once, and not again (an answer, a cheer, to go about), is done.
     pub acted: bool,
+    /// It was made to him alone, not to the squadron (SIG-04).
+    pub alone: bool,
+    /// The hoist it came by, if it was one: which of hers (`Contact::flies`).
+    pub hoist: Option<u32>,
+    /// He has set about going about on it: the tack she was on then (+1 the larboard). His time for it does not run
+    /// out till she is about.
+    pub tack: Option<f32>,
+    /// He has said that he cannot.
+    pub told: bool,
+}
+
+impl Held {
+    /// He is in the middle of going about on it.
+    pub fn in_hand(&self) -> bool {
+        self.tack.is_some() && !self.acted
+    }
 }
 
 /// Why a captain has had enough of an action (CAP-09).
@@ -104,13 +130,16 @@ pub struct Captain {
     pub lost_for: f32,
     /// The signal that holds him, if any.
     pub held: Option<Held>,
+    /// His place in the squadron, once a signal has given him one: he keeps it when the signal no longer holds him,
+    /// while there is no enemy to think of.
+    pub line: Option<Line>,
     /// How he finds her people: their spirits (`Ship::spirits`), as they have been for the last [`TEMPER`]
     /// seconds. He takes them to be good until he sees otherwise.
     pub heart: f32,
     /// He has broken off by his own judgement, and why.
     pub enough: Option<Enough>,
-    /// He has hove her to on a signal and must put her under way again when it lapses.
-    heaved: bool,
+    /// He has hove her to, on a signal or on his station, and must put her under way again when that is over.
+    pub heaved: bool,
 }
 
 impl Captain {
@@ -126,6 +155,7 @@ impl Captain {
             next_think: 0.0,
             lost_for: 0.0,
             held: None,
+            line: None,
             heart: LIFTED,
             enough: None,
             heaved: false,
@@ -159,6 +189,11 @@ impl Captain {
         160.0 * self.skill * (0.4 + self.caution)
     }
 
+    /// The chances he must give her of staying (`about::chances`) before he tacks her, and does not wear.
+    pub fn wants_to_stay(&self) -> f32 {
+        1.0 + 0.4 * self.caution
+    }
+
     /// How much more sail than she can well carry he keeps on her (x1): the bold carry on, the careful
     /// keep something in hand.
     pub fn carries_on(&self) -> f32 {
@@ -174,7 +209,20 @@ impl Captain {
     /// time set by his discipline, and he acts on it when he next thinks
     /// (SIG-03).
     pub fn hear(&mut self, s: &Signal, from: usize) {
-        self.held = Some(Held { number: s.number, effect: s.effect, from, left: signals::hold_seconds(self.discipline), understood: false, acted: false });
+        let left = signals::hold_seconds(self.discipline);
+        self.held = Some(Held { number: s.number, effect: s.effect, from, left, understood: false, acted: false, alone: false, hoist: None, tack: None, told: false });
+    }
+
+    /// Something is done, and he has to think what comes next, whatever his wits.
+    pub fn thinks_again(&mut self) {
+        self.next_think = 0.0;
+    }
+
+    /// If he has hove her to he puts her under way again, unless a signal to lie quiet holds him.
+    pub fn gets_under_way(&mut self, ship: &mut Ship) {
+        if self.heaved && !matches!(self.held, Some(Held { effect: Effect::Anchor, understood: true, .. })) {
+            (ship.orders.heave_to, self.heaved) = (false, false);
+        }
     }
 
     pub fn describe(&self) -> String {
@@ -186,6 +234,11 @@ impl Captain {
             Mission::Board(_) => "closing to board",
             Mission::Repel => "repelling boarders",
             Mission::Station(..) => "keeping station",
+            Mission::Company(..) => "keeping company",
+            Mission::Succession(_) if self.held.is_some_and(|h| h.tack.is_some()) => "tacking in succession",
+            Mission::Succession(_) => "keeping station, to tack in succession",
+            Mission::GoAbout(Way::Tack) => "tacking by signal",
+            Mission::GoAbout(Way::Wear) => "wearing by signal",
             Mission::Struck => "struck",
         };
         let why = self.enough.map(|e| format!(", {}", e.words())).unwrap_or_default();
@@ -216,6 +269,17 @@ pub struct Contact {
     pub fighters: usize,
     /// She is in sight now; otherwise this is where he reckons her.
     pub seen: bool,
+    /// Her length (m), and how near the wind a ship rigged as she is lies (radians).
+    pub length: f32,
+    pub close: f32,
+    /// She cannot keep her place in a line: aground, or going down.
+    pub helpless: bool,
+    /// She is the flagship, whom everybody keeps clear of.
+    pub leads: bool,
+    /// The hoist she flies, which of hers, as far as he can see.
+    pub flies: Option<u32>,
+    /// Where she last went about, as far as his lookouts know.
+    pub turn: Option<Turn>,
 }
 
 /// How hurt a ship is, 0..1: water in her, men down, guns lost.
@@ -232,11 +296,12 @@ pub const PRIZE_GAP: f32 = 150.0;
 
 /// Think (now and then) and set orders.
 pub fn command(cap: &mut Captain, ship: &mut Ship, others: &[Contact], sea: &Sea, wind: (f32, f32), dt: f32) {
+    let view = View { others, sea, wind, dt };
     // A prize sails after the ship that took her, under her prize master: no fighting, no signals (BRD-09).
     if let Some(p) = &ship.prize {
         cap.mission = Mission::Station(p.captor, PRIZE_GAP);
         cap.held = None;
-        pursue(cap, ship, others, sea, wind, dt);
+        pursue(cap, ship, &view);
         go_about(cap, ship, sea, wind);
         ship.orders.fire = Fire::Hold;
         ship.orders.quarters = false;
@@ -247,17 +312,19 @@ pub fn command(cap: &mut Captain, ship: &mut Ship, others: &[Contact], sea: &Sea
     if ship.struck {
         cap.mission = Mission::Struck;
     }
-    // A signal holds him for so long (his discipline's worth), and then he is his own man (SIG-09).
+    // A signal holds him for so long (his discipline's worth), and then he is his own man (SIG-09); but he does not
+    // drop it with his ship half about.
     if let Some(h) = cap.held.as_mut() {
-        h.left -= dt;
+        if !company::busy(h, cap.mission, ship, others) {
+            h.left -= dt;
+        }
         if h.left <= 0.0 {
             cap.held = None;
         }
     }
-    // She lies hove to only while a signal to lie quiet holds him.
-    if cap.heaved && !matches!(cap.held, Some(Held { effect: Effect::Anchor, understood: true, .. })) {
-        ship.orders.heave_to = false;
-        cap.heaved = false;
+    // She lies hove to only while a signal to lie quiet holds him, or while he waits on his station.
+    if !matches!(cap.mission, Mission::Station(..) | Mission::Company(..)) {
+        cap.gets_under_way(ship);
     }
     // How are her people? He takes their temper as the last minute has left it (PSY-06).
     cap.heart += (ship.spirits() - cap.heart) * (dt / TEMPER).min(1.0);
@@ -281,7 +348,8 @@ pub fn command(cap: &mut Captain, ship: &mut Ship, others: &[Contact], sea: &Sea
         cap.next_think = 3.0 + 12.0 * (1.0 - cap.wit);
         decide(cap, ship, others, foe);
     }
-    pursue(cap, ship, others, sea, wind, dt);
+    company::word(cap, ship, others);
+    pursue(cap, ship, &view);
     obey(cap, ship);
     go_about(cap, ship, sea, wind);
     shorten_sail(cap, ship);
@@ -305,13 +373,20 @@ fn shorten_sail(cap: &Captain, ship: &mut Ship) {
 const STEERAGE: f32 = 0.15;
 
 /// Carry out the mission with the orders a player has.
-fn pursue(cap: &Captain, ship: &mut Ship, others: &[Contact], sea: &Sea, wind: (f32, f32), dt: f32) {
-    let foe_ship = |id: usize| others.iter().find(|c| c.id == id).copied();
+fn pursue(cap: &mut Captain, ship: &mut Ship, view: &View) {
+    let (sea, wind) = (view.sea, view.wind);
+    let foe_ship = |id: usize| view.others.iter().find(|c| c.id == id).copied();
     match cap.mission {
         Mission::Station(id, gap) => {
             let Some(lead) = foe_ship(id) else { return };
-            keep_station(cap, ship, &lead, gap, others, sea, wind, dt);
+            company::keep_station(cap, ship, &lead, gap, view);
         }
+        Mission::Company(id, off) => {
+            let Some(lead) = foe_ship(id) else { return };
+            company::keep_company(cap, ship, &lead, off, view);
+        }
+        Mission::Succession(id) => company::in_succession(cap, ship, id, view),
+        Mission::GoAbout(way) => company::go_about(cap, ship, way, view),
         Mission::Struck => {
             ship.orders.fire = Fire::Hold;
             ship.orders.sail = 0.0;
@@ -435,27 +510,22 @@ fn decide(cap: &mut Captain, ship: &mut Ship, others: &[Contact], boarders: usiz
     cap.enough = None;
     // A signal he has read comes before his own judgement (SIG-03).
     if let Some(h) = cap.held {
-        let leader = others.iter().find(|c| c.id == h.from && c.faction == ship.faction && !c.struck).map(|c| c.id);
-        // The line forms by ship number: the first astern of her that signalled, the next behind that.
-        let place = 1 + others.iter().filter(|c| c.faction == ship.faction && c.id != h.from && c.id < ship.id && !c.struck).count();
-        match (h.effect, leader, enemy) {
-            (Effect::FormLine, Some(l), _) => {
-                cap.mission = Mission::Station(l, LINE_GAP * place as f32);
-                return;
-            }
-            (Effect::ComeWithinHail, Some(l), _) => {
-                cap.mission = Mission::Station(l, HAIL_GAP);
-                return;
-            }
-            (Effect::Discontinue, _, Some((c, _))) => {
+        // His place in the squadron, or to go about with it.
+        let leader = others.iter().find(|c| c.id == h.from && c.faction == ship.faction && !c.struck);
+        if let Some(m) = leader.and_then(|l| company::by_signal(cap, h, ship, l, others)) {
+            cap.mission = m;
+            return;
+        }
+        match (h.effect, enemy) {
+            (Effect::Discontinue, Some((c, _))) => {
                 cap.mission = Mission::Flee(c.id);
                 return;
             }
-            (Effect::Discontinue, _, None) => {
+            (Effect::Discontinue, None) => {
                 cap.mission = Mission::Cruise;
                 return;
             }
-            (Effect::PrepareToBoard, _, Some((c, r))) if r < 3000.0 && hurt(ship) < 0.55 => {
+            (Effect::PrepareToBoard, Some((c, r))) if r < 3000.0 && hurt(ship) < 0.55 => {
                 cap.mission = Mission::Board(c.id);
                 return;
             }
@@ -464,7 +534,8 @@ fn decide(cap: &mut Captain, ship: &mut Ship, others: &[Contact], boarders: usiz
     }
     let mine = crate::crew::boarding_party(&ship.people, &|i| ship.able(&ship.people[i]), 999).len();
     cap.mission = match enemy {
-        None => Mission::Cruise,
+        // Nobody to fight: he keeps his place in the squadron, if he has been given one (`docs/legacy/19` s2).
+        None => cap.line.and_then(|l| l.mission(ship, others)).unwrap_or(Mission::Cruise),
         Some((c, r)) => {
             // (He does not strike to a ship that has lost him in the fog.)
             if h > 0.7 - 0.25 * cap.caution && r < 900.0 && c.seen {
@@ -505,51 +576,6 @@ fn chasing(was: Mission, ship: &Ship, c: &Contact, range: f32, hurt: f32) -> boo
     }
 }
 
-/// Keep her `gap` metres astern of `lead`: steer for the place while she is
-/// far from it, take the leader's heading once she is near, and ease or crack
-/// on to match the leader's speed and close the distance along her wake. The
-/// slack he allows himself is a captain's skill (40 m at 1.0, 160 m at 0.0).
-/// Guns are fought as they bear on the nearest enemy. (SIG-03; the signals
-/// "form line" and "come within hail")
-#[allow(clippy::too_many_arguments)]
-fn keep_station(cap: &Captain, ship: &mut Ship, lead: &Contact, gap: f32, others: &[Contact], sea: &Sea, wind: (f32, f32), dt: f32) {
-    let (sx, sy) = (lead.heading.sin(), -lead.heading.cos());
-    let (px, py) = (lead.x - sx * gap, lead.y - sy * gap);
-    let (dx, dy) = (px - ship.craft.x, py - ship.craft.y);
-    let dist = dx.hypot(dy);
-    let slack = 40.0 + 120.0 * (1.0 - cap.skill);
-    let mut want = if dist > 2.0 * slack { dx.atan2(-dy) } else { lead.heading };
-    // A place she cannot lay she works up to (SAIL-08): close-hauled on the tack she is on, until the other lies
-    // so much nearer to it that it is worth going about.
-    let from_wind = wind.0.atan2(-wind.1) + PI;
-    let (close, off) = (pointing(ship), wrap(want - from_wind));
-    if off.abs() < close {
-        let side = lies(ship, from_wind).signum();
-        let gains = (side * close - off).abs() - (side * close + off).abs();
-        want = from_wind + if gains > GOES_ABOUT_FOR { -side } else { side } * close;
-    }
-    ship.orders.course = Some(sailable(want, ship, sea, wind));
-    // Her place is ahead of him (along the leader's heading) while he is behind it.
-    let along = dx * sx + dy * sy;
-    let her_speed = lead.vx.hypot(lead.vy);
-    let want_speed = (her_speed + 0.02 * along).clamp(0.0, 12.0);
-    ship.orders.sail = if dist > 4.0 * slack { 1.0 } else { (ship.orders.sail + 0.03 * (want_speed - ship.craft.speed()) * dt).clamp(0.1, 1.0) };
-    // As they bear: the nearest enemy within range is the mark.
-    let me = (ship.craft.x, ship.craft.y);
-    let foe = others.iter().filter(|c| c.faction != ship.faction && !c.struck).map(|c| (c.id, (c.x - me.0).hypot(c.y - me.1))).min_by(|a, b| a.1.total_cmp(&b.1));
-    match foe {
-        Some((id, r)) if r < 2500.0 => {
-            ship.orders.quarters = true;
-            ship.orders.target = Some(id);
-            ship.orders.fire = if r < 1500.0 { Fire::AtWill } else { Fire::Hold };
-        }
-        _ => {
-            ship.orders.quarters = false;
-            ship.orders.fire = Fire::Hold;
-        }
-    }
-}
-
 /// What a signal he has understood asks of him that is not a mission: canvas,
 /// lying quiet, an answer, a cheer (SIG-03). Missions it sets are in `decide`.
 fn obey(cap: &mut Captain, ship: &mut Ship) {
@@ -567,7 +593,8 @@ fn obey(cap: &mut Captain, ship: &mut Ship) {
         }
         _ => {}
     }
-    if h.acted {
+    // (To go about is a mission of its own, and is done when she is about.)
+    if h.acted || h.effect.goes_about().is_some() {
         return;
     }
     if let Some(held) = cap.held.as_mut() {
@@ -604,7 +631,7 @@ pub const GOES_ABOUT_FOR: f32 = 60.0 * PI / 180.0;
 
 /// Her head from the wind's eye (radians, + on the larboard tack), as a captain reckons it who lays her course:
 /// while she goes about, she is on the tack she is to come to.
-fn lies(ship: &Ship, from_wind: f32) -> f32 {
+pub fn lies(ship: &Ship, from_wind: f32) -> f32 {
     match &ship.about {
         Some(a) if a.step != Step::Missed && !a.back => -a.from * pointing(ship),
         _ => wrap(ship.craft.heading - from_wind),
@@ -616,6 +643,11 @@ fn lies(ship: &Ship, from_wind: f32) -> f32 {
 /// that she would have to go about for only if it is so much the better
 /// ([`GOES_ABOUT_FOR`]).
 pub fn sailable(want: f32, ship: &Ship, sea: &Sea, wind: (f32, f32)) -> f32 {
+    lay(want, ship, sea, wind, |_| 0.0)
+}
+
+/// The same, with what else speaks `against` each course: how far out of his way (radians) he would go to avoid it.
+pub fn lay(want: f32, ship: &Ship, sea: &Sea, wind: (f32, f32), against: impl Fn(f32) -> f32) -> f32 {
     let from_wind = wind.0.atan2(-wind.1) + PI;
     let (close, rel) = (pointing(ship), lies(ship, from_wind));
     let draft = ship.craft.draft() + 1.5;
@@ -628,7 +660,10 @@ pub fn sailable(want: f32, ship: &Ship, sea: &Sea, wind: (f32, f32)) -> f32 {
         let off = wrap(h - from_wind);
         let costs = step + if about::crosses(rel, off).is_some() { GOES_ABOUT_FOR } else { 0.0 };
         if best.map_or(true, |b| costs < b.0) && off.abs() >= close && clear(h) {
-            best = Some((costs, h));
+            let costs = costs + against(h);
+            if best.map_or(true, |b| costs < b.0) {
+                best = Some((costs, h));
+            }
         }
     }
     best.map_or(want, |b| b.1.rem_euclid(std::f32::consts::TAU))
@@ -641,6 +676,6 @@ fn go_about(cap: &Captain, ship: &mut Ship, sea: &Sea, wind: (f32, f32)) {
     let rel = wrap(ship.craft.heading - from_wind);
     let across = ship.orders.course.is_some_and(|c| about::crosses(rel, wrap(c - from_wind)) == Some(Way::Tack));
     if across && ship.about.is_none() && ship.orders.about.is_none() && !ship.orders.heave_to {
-        ship.orders.about = Some(about::choose(ship, sea, wind, 1.0 + 0.4 * cap.caution));
+        ship.orders.about = Some(about::choose(ship, sea, wind, cap.wants_to_stay()));
     }
 }

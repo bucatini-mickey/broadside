@@ -4,9 +4,10 @@
 //!     cargo run --release -- --scenario action --ticks 600 --snapshot out.html
 //!     cargo run --release -- --scenario action --bench 600
 //!
-//! Scenarios: action, frigates, odds, squadron, line, fog, squall, free (a brig; --class <key> for another).
+//! Scenarios: action, frigates, odds, squadron, line, fog, squall, company (your sloop and two brigs in line, nobody
+//! else; or three ships of a --class <key>), free (a brig; --class <key> for another).
 //! `--signal <n>` makes signal number n to the squadron as the bench begins (`--panel signals` shows it).
-//! `--demo <combat|boarding|line|crew|squadron|glass|fog|squall|dinner|parallax>` starts a demo (`broadside::demo`); with
+//! `--demo <combat|boarding|line|crew|squadron|glass|fog|squall|dinner|parallax|tack|company>` starts a demo (`broadside::demo`); with
 //! `--bench` or `--snapshot` it runs that demo headless. `--steady-wind` holds the wind as the
 //! scenario set it (the old constant wind), to compare a run with and without the weather;
 //! `--strip <secs>` prints the status strip's conning, watch and weather rows every so many game seconds
@@ -67,7 +68,7 @@ struct App {
 
 fn main_menu() -> Menu {
     Menu::new(vec![
-        ("Demos: start here".into(), "Combat, boarding, a 74's lower gundeck, the ship and her people, a squadron by signal, the glass, fog, a squall, dinner and grog at noon, her masts and sails in depth: each set up so something happens at once, and the log says what to look at.".into()),
+        ("Demos: start here".into(), "Combat, boarding, a 74's lower gundeck, the ship and her people, a squadron by signal, the glass, fog, a squall, dinner and grog at noon, her masts and sails in depth, going about, a line of ships going about by signal: each set up so something happens at once, and the log says what to look at.".into()),
         ("Single action: brig against brig".into(), "Two 14-gun brigs off an island, a fresh breeze from the southward that will not stay there. Beat to quarters, close her, and fight her guns with yours.".into()),
         ("Frigate duel".into(), "Two 38-gun frigates, 284 men apiece: the classic single-ship action of the age.".into()),
         ("Against the odds".into(), "Your 18-gun sloop against a brig and a cutter that mean to take you between them.".into()),
@@ -459,6 +460,7 @@ fn scenario_from(s: &str, class: Option<&str>) -> Scenario {
         "line" => Scenario::TheLine,
         "fog" => Scenario::Fog,
         "squall" => Scenario::Squall,
+        "company" => Scenario::Company(class.and_then(|k| data::load_all().iter().position(|c| c.key == k))),
         "free" => {
             let classes = data::load_all();
             let i = class.and_then(|k| classes.iter().position(|c| c.key == k)).unwrap_or(2);
