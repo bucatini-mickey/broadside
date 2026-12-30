@@ -13,6 +13,8 @@
 //! hoist for its look-alike ([`misread`], SIG-07); refusal is
 //! not wired yet.
 
+use crate::about::Way;
+
 /// What a signal asks of the ship that reads it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect {
@@ -38,6 +40,15 @@ impl Effect {
             Effect::Engage(n) => n as f32 / 100.0,
             Effect::PrepareToBoard => 0.3,
             _ => 0.0,
+        }
+    }
+
+    /// Which way it puts a ship about, if it does.
+    pub fn goes_about(self) -> Option<Way> {
+        match self {
+            Effect::TackInSuccession => Some(Way::Tack),
+            Effect::WearTogether => Some(Way::Wear),
+            _ => None,
         }
     }
 }

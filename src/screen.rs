@@ -176,7 +176,13 @@ impl Ui {
                     return Some("A ship that has struck makes no signals.".into());
                 }
                 you.orders.signal = Some(Request { number, to, reply: false });
-                return Some(format!("Make {} to {}: a hand is sent to the flag locker.", signals::words(number), addressee_words(g, to)));
+                // (Two of them ask something of you as well.)
+                let yours = match (number, to) {
+                    (5, Addressee::Squadron) => " You lead: tack her (v) when they have answered, and each tacks after you.",
+                    (6, Addressee::Squadron) => " They wear as the flags come down: wear her then (V), to go with them.",
+                    _ => "",
+                };
+                return Some(format!("Make {} to {}: a hand is sent to the flag locker.{yours}", signals::words(number), addressee_words(g, to)));
             }
             _ => return None,
         }

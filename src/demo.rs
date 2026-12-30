@@ -41,9 +41,11 @@ pub enum Demo {
     Parallax,
     /// Your sloop by the wind: tack her, wear her, and see her miss stays.
     Tack,
+    /// Your sloop leads two brigs in line ahead: tack them in succession, wear them together, by signal.
+    Company,
 }
 
-pub const DEMOS: [Demo; 11] = [Demo::Combat, Demo::Boarding, Demo::Line, Demo::Crew, Demo::Squadron, Demo::Glass, Demo::Fog, Demo::Squall, Demo::Dinner, Demo::Parallax, Demo::Tack];
+pub const DEMOS: [Demo; 12] = [Demo::Combat, Demo::Boarding, Demo::Line, Demo::Crew, Demo::Squadron, Demo::Glass, Demo::Fog, Demo::Squall, Demo::Dinner, Demo::Parallax, Demo::Tack, Demo::Company];
 
 impl Demo {
     /// The word for it on the command line (`--demo combat`).
@@ -60,6 +62,7 @@ impl Demo {
             Demo::Dinner => "dinner",
             Demo::Parallax => "parallax",
             Demo::Tack => "tack",
+            Demo::Company => "company",
         }
     }
 
@@ -80,6 +83,7 @@ impl Demo {
             Demo::Dinner => "Dinner at noon",
             Demo::Parallax => "Masts and sails: depth",
             Demo::Tack => "Going about: tack and wear",
+            Demo::Company => "A line of ships goes about by signal",
         }
     }
 
@@ -96,6 +100,7 @@ impl Demo {
             Demo::Dinner => "A brig on passage, a minute and a half before noon. The half-hour glass is turned, eight bells are struck, and hands go to dinner by watches: the tables are slung between decks, and every man's beef, biscuit and grog comes out of a cask in the hold. Splice the mainbrace (G), or put them on short allowance (r).",
             Demo::Parallax => "A frigate on passage, seen with depth: her masts run up from the deck, the yards and sails stand over it and swell with height, and slide past as you walk. P puts the flat plan back.",
             Demo::Tack => "Your sloop is by the wind. Press v: the hands run to the braces, the helm goes down, and the yards swing round as her bow goes through the wind, if she has way enough. V wears her instead, by the stern.",
+            Demo::Company => "Your sloop leads two brigs in line ahead, by the wind. Make No. 5 (Enter) and tack her (v): each brig tacks in her turn, about where you did, and the line comes out on the other tack. No. 6 wears them all together.",
         }
     }
 
@@ -175,6 +180,13 @@ impl Demo {
                 "Try: V wears her: by the stern, the long way round. It does not fail, and costs her a cable to leeward (some 200 m), where a tack costs a quarter of that.",
                 "Try: D until her course is on the other tack: your officers call the hands themselves, and choose the way. Press . to speed time up.",
             ],
+            Demo::Company => &[
+                "DEMO. You lead two brigs in line ahead, a cable apart, by the wind. The SIGNALS panel (4) is open at No. 5, tack in succession.",
+                "Try: Enter makes it. When both have answered (this log says so) press v. You go about, and each brig stands on to about where you did and goes about there in her turn. Press . to speed time up.",
+                "Look at: the chart, and the panel, which says what each captain is about. He keeps clear of a ship lying in stays ahead of him, so he tacks a little further on than you. One who misses stays wears instead.",
+                "Try: when the line is on the other tack, No. 6, wear together (down, Enter). They all bear up the moment the flags come down, and this log says when: press V then, to go with them. The brigs are then ahead of you, and No. 2 forms the line on you again.",
+                "Try: H, to heave to, with a brig to leeward of her place: she works up to it in boards, and lies to when she is there. While you sail by the wind as fast as she does she cannot.",
+            ],
         }
     }
 }
@@ -221,6 +233,7 @@ pub fn setup(d: Demo, seed: u64) -> (Game, Ui) {
             let i = crate::data::load_all().iter().position(|c| c.key == "sloop_18").unwrap_or(0);
             Game::new(Scenario::FreeSailing(i), seed)
         }
+        Demo::Company => Game::new(Scenario::Company(None), seed),
     };
     let mut ui = Ui::new(&g);
     match d {
@@ -338,6 +351,15 @@ pub fn setup(d: Demo, seed: u64) -> (Game, Ui) {
                 g.tick();
             }
             ui.toggle_parallax();
+        }
+        Demo::Company => {
+            // The line has been on this tack long enough to have its way. The whole of it is to be seen on the chart.
+            for _ in 0..120 {
+                g.tick();
+            }
+            ui.panel = Panel::Signals;
+            ui.sig = 4;
+            ui.mpc = 32.0;
         }
     }
     for line in d.look_at() {

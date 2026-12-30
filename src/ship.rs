@@ -129,6 +129,8 @@ pub struct Ship {
     /// missed stays (s of her clock), if she has not been about since.
     pub about: Option<About>,
     pub gone_about: about::Tally,
+    /// Where she put her helm over the last time she went about: none if it came to nothing.
+    pub turn: Option<about::Turn>,
     pub missed: Option<f64>,
     /// When she last had the ground under her (s of her clock).
     pub touched: Option<f64>,
@@ -177,7 +179,7 @@ pub struct Ship {
     pub made_out: Vec<(usize, u8)>,
     /// Hoists she has made, to tell one from the next.
     pub hoists: u32,
-    /// A signal that has just come down because its time was up, for the log.
+    /// A signal that has just come down, for the log.
     pub lowered: Option<Flying>,
     /// How her guns reckon the range of the mark they are laid on, and the splashes of the
     /// last volley that her spotter has yet to call (GUN-20, SGT-18).
@@ -266,6 +268,7 @@ impl Ship {
             heel: 0.0,
             about: None,
             gone_about: about::Tally::default(),
+            turn: None,
             missed: None,
             touched: None,
             seen: Vec::new(),
@@ -720,8 +723,7 @@ impl Ship {
         if let Some(f) = &mut self.flying {
             f.age += dt;
             if f.age >= f.lower_at {
-                let f = self.flying.take();
-                self.lowered = f.filter(|f| f.lower_at >= signals::FLY_SECONDS);
+                self.lowered = self.flying.take();
             }
         }
         if self.struck {

@@ -17,6 +17,6 @@ cargo run --release
 cargo run --release -- --scenario action --ticks 600 --quarters --snapshot snaps/bs.html
 cargo test --release
 ```
-Scenarios: `action`, `frigates`, `odds`, `squadron`, `line`, `fog`, `squall`, `free --class <key>`. Demos: `--demo combat`, `boarding`, `line`, `crew`, `squadron`, `glass`, `fog`, `squall`, `dinner`, `parallax`. `P` gives the ship pane depth (`--parallax` starts with it on). Tutorial: the menu's "Tutorial", or `--tutorial squadron`, `duel`, `supplies`.
+Scenarios: `action`, `frigates`, `odds`, `squadron`, `line`, `fog`, `squall`, `company`, `free --class <key>`. Demos: `--demo combat`, `boarding`, `line`, `crew`, `squadron`, `glass`, `fog`, `squall`, `dinner`, `parallax`, `tack`, `company`. `P` gives the ship pane depth (`--parallax` starts with it on). Tutorial: the menu's "Tutorial", or `--tutorial squadron`, `duel`, `supplies`.
 
 The legacy game: `cd legacy`, then `python -m venv .venv`, `pip install -r requirements.txt`, and `PYTHONPATH=src python -m broadside.main` (see `legacy/README.md`).
